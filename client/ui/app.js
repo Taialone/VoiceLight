@@ -30,6 +30,7 @@ const state = {
   deafened: false,
   localAudioStream: null,
   localScreenStream: null,
+  nativeCaptureTimer: null,
   peers: new Map(), // peerUserId -> { pc, polite, makingOffer, ignoreOffer, username, screenSenders: [], audioEl }
 };
 
@@ -506,12 +507,50 @@ async function toggleScreenShare() {
 $("btn-screen").onclick = toggleScreenShare;
 $("btn-stage-share").onclick = toggleScreenShare;
 
+async function startNativeScreenStream() {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return null;
+
+  await invoke("start_native_capture", { monitorId: null });
+  const canvas = document.createElement("canvas");
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext("2d");
+
+  let busy = false;
+  state.nativeCaptureTimer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const buf = await invoke("get_native_frame");
+      if (buf && buf.byteLength > 0) {
+        const bmp = await createImageBitmap(new Blob([buf], { type: "image/jpeg" }));
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+        }
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+      }
+    } catch {} finally {
+      busy = false;
+    }
+  }, 42);
+
+  return canvas.captureStream(24);
+}
+
 async function startScreenShare() {
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
-      audio: true,
-    });
+    let stream = null;
+    if (window.__TAURI__?.core?.invoke) {
+      stream = await startNativeScreenStream();
+    } else {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 30, max: 30 } },
+        audio: true,
+      });
+    }
     state.localScreenStream = stream;
     $("btn-screen").classList.add("active");
     $("btn-screen").textContent = "Dừng";
@@ -538,6 +577,11 @@ async function startScreenShare() {
 }
 
 function stopScreenShare(notifyServer) {
+  if (state.nativeCaptureTimer) {
+    clearInterval(state.nativeCaptureTimer);
+    state.nativeCaptureTimer = null;
+    window.__TAURI__?.core?.invoke("stop_native_capture").catch(() => {});
+  }
   if (!state.localScreenStream) return;
   for (const peer of state.peers.values()) {
     for (const sender of peer.screenSenders) {
