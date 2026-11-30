@@ -1,15 +1,18 @@
+const RENDER_SERVER_URL = "https://voicelight.onrender.com";
+const DEFAULT_SERVER_URL =
+  window.location.protocol.startsWith("http") &&
+  !window.location.hostname.endsWith("tauri.localhost") &&
+  window.location.hostname !== "localhost"
+    ? window.location.origin
+    : RENDER_SERVER_URL;
+
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
 ];
 
-const defaultServerUrl =
-  window.location.protocol.startsWith("http") && !window.location.hostname.endsWith("tauri.localhost")
-    ? window.location.origin
-    : "http://127.0.0.1:3000";
-
 const state = {
-  serverUrl: localStorage.getItem("vl_server_url") || defaultServerUrl,
+  serverUrl: DEFAULT_SERVER_URL,
   token: localStorage.getItem("vl_token") || "",
   user: null,
   servers: [],
@@ -20,6 +23,7 @@ const state = {
   voiceStates: {}, // channelId -> VoiceParticipant[]
   ws: null,
   wsReconnectTimer: null,
+  stageExpanded: false,
   // Voice & WebRTC
   activeVoiceChannelId: null,
   muted: false,
@@ -38,18 +42,24 @@ const tabRegister = $("tab-register");
 const authForm = $("auth-form");
 const authSubmit = $("auth-submit");
 const authError = $("auth-error");
-const serverUrlInput = $("server-url-input");
 const usernameInput = $("username-input");
 const passwordInput = $("password-input");
 
 let authMode = "login";
-serverUrlInput.value = state.serverUrl;
+
+function showToast(message, isError = false) {
+  const el = document.createElement("div");
+  el.className = "toast" + (isError ? " error" : "");
+  el.textContent = message;
+  $("toast-container").appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
 
 function setAuthMode(mode) {
   authMode = mode;
   tabLogin.classList.toggle("active", mode === "login");
   tabRegister.classList.toggle("active", mode === "register");
-  authSubmit.textContent = mode === "login" ? "Login" : "Create Account";
+  authSubmit.textContent = mode === "login" ? "Đăng nhập" : "Tạo tài khoản";
   authError.classList.add("hidden");
 }
 
@@ -63,10 +73,10 @@ async function api(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && state.token) {
     logout();
-    throw new Error("Session expired");
+    throw new Error("Phiên đăng nhập đã hết hạn");
   }
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new Error(data.error || `Lỗi kết nối (${res.status})`);
   }
   return data;
 }
@@ -74,8 +84,7 @@ async function api(path, options = {}) {
 authForm.onsubmit = async (e) => {
   e.preventDefault();
   authError.classList.add("hidden");
-  state.serverUrl = serverUrlInput.value.trim().replace(/\/+$/, "");
-  localStorage.setItem("vl_server_url", state.serverUrl);
+  authSubmit.disabled = true;
 
   try {
     const endpoint = authMode === "login" ? "/api/auth/login" : "/api/auth/register";
@@ -93,6 +102,8 @@ authForm.onsubmit = async (e) => {
   } catch (err) {
     authError.textContent = err.message;
     authError.classList.remove("hidden");
+  } finally {
+    authSubmit.disabled = false;
   }
 };
 
@@ -213,7 +224,7 @@ async function selectServer(serverId) {
   state.activeServerId = serverId;
   renderServers();
   const srv = state.servers.find((s) => s.id === serverId);
-  $("current-server-name").textContent = srv ? srv.name : "Server";
+  $("current-server-name").textContent = srv ? srv.name : "Máy chủ";
   $("btn-copy-invite").classList.toggle("hidden", !srv);
   $("btn-add-text").classList.toggle("hidden", !srv);
   $("btn-add-voice").classList.toggle("hidden", !srv);
@@ -228,7 +239,7 @@ async function selectServer(serverId) {
     await selectTextChannel(firstText.id);
   } else {
     state.activeTextChannelId = null;
-    $("active-channel-title").textContent = "# no-text-channel";
+    $("active-channel-title").textContent = "# chưa có kênh chat";
     $("chat-input").disabled = true;
     $("chat-send-btn").disabled = true;
     state.messages = [];
@@ -263,8 +274,8 @@ function renderChannels() {
         for (const p of parts) {
           const row = document.createElement("div");
           row.className = "voice-member-row";
-          const badges = [p.muted ? "Muted" : "", p.screen_sharing ? "LIVE" : ""].filter(Boolean).join(" ");
-          row.innerHTML = `<span>${escapeHtml(p.username)}</span><span class="voice-badges">${badges}</span>`;
+          const badges = [p.muted ? "Tắt mic" : "", p.screen_sharing ? "LIVE" : ""].filter(Boolean).join(" • ");
+          row.innerHTML = `<span>${escapeHtml(p.username)}</span><span class="voice-badges ${p.screen_sharing ? "live" : ""}">${badges}</span>`;
           list.appendChild(row);
         }
         voiceBox.appendChild(list);
@@ -279,7 +290,7 @@ async function selectTextChannel(channelId) {
   const ch = state.channels.find((c) => c.id === channelId);
   $("active-channel-title").textContent = ch ? `# ${ch.name}` : "#";
   $("chat-input").disabled = false;
-  $("chat-input").placeholder = ch ? `Message #${ch.name}` : "Message";
+  $("chat-input").placeholder = ch ? `Nhắn tin vào #${ch.name}` : "Nhắn tin";
   $("chat-send-btn").disabled = false;
 
   const data = await api(`/api/channels/${channelId}/messages?limit=50`);
@@ -290,11 +301,11 @@ async function selectTextChannel(channelId) {
 function renderMessages() {
   const list = $("messages-list");
   if (!state.activeTextChannelId) {
-    list.innerHTML = `<div class="empty-state">Create or join a server to start chatting.</div>`;
+    list.innerHTML = `<div class="empty-state">Tạo hoặc tham gia một máy chủ để bắt đầu trò chuyện.</div>`;
     return;
   }
   if (state.messages.length === 0) {
-    list.innerHTML = `<div class="empty-state">No messages yet. Say hello!</div>`;
+    list.innerHTML = `<div class="empty-state">Chưa có tin nhắn nào. Hãy gửi lời chào!</div>`;
     return;
   }
   list.innerHTML = "";
@@ -302,12 +313,16 @@ function renderMessages() {
     const row = document.createElement("div");
     row.className = "msg-row";
     const time = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const initial = (m.username || "?")[0].toUpperCase();
     row.innerHTML = `
-      <div class="msg-meta">
-        <span class="msg-author">${escapeHtml(m.username)}</span>
-        <span class="msg-time">${time}</span>
+      <div class="msg-avatar">${escapeHtml(initial)}</div>
+      <div class="msg-content">
+        <div class="msg-meta">
+          <span class="msg-author">${escapeHtml(m.username)}</span>
+          <span class="msg-time">${time}</span>
+        </div>
+        <div class="msg-body">${escapeHtml(m.content)}</div>
       </div>
-      <div class="msg-body">${escapeHtml(m.content)}</div>
     `;
     list.appendChild(row);
   }
@@ -341,23 +356,25 @@ function openModal(title, placeholder, onSubmit) {
       await onSubmit(val);
       $("modal-backdrop").classList.add("hidden");
     } catch (err) {
-      alert(err.message);
+      showToast(err.message, true);
     }
   };
 }
 
 $("btn-create-server").onclick = () =>
-  openModal("Create Server", "Server name (e.g. Squad)", async (name) => {
+  openModal("Tạo máy chủ", "Tên máy chủ (VD: Squad)", async (name) => {
     const data = await api("/api/servers", { method: "POST", body: JSON.stringify({ name }) });
     await loadServers();
     await selectServer(data.server.id);
+    showToast(`Đã tạo máy chủ "${data.server.name}"`);
   });
 
 $("btn-join-server").onclick = () =>
-  openModal("Join Server", "Enter 8-char invite code", async (invite_code) => {
+  openModal("Tham gia máy chủ", "Nhập mã mời 8 ký tự", async (invite_code) => {
     const data = await api("/api/servers/join", { method: "POST", body: JSON.stringify({ invite_code }) });
     await loadServers();
     await selectServer(data.server.id);
+    showToast(`Đã tham gia "${data.server.name}"`);
   });
 
 $("btn-copy-invite").onclick = async () => {
@@ -365,15 +382,14 @@ $("btn-copy-invite").onclick = async () => {
   if (!srv) return;
   try {
     await navigator.clipboard.writeText(srv.invite_code);
-    $("btn-copy-invite").textContent = `Copied: ${srv.invite_code}`;
-    setTimeout(() => { $("btn-copy-invite").textContent = "Invite"; }, 2200);
+    showToast(`Đã sao chép mã mời: ${srv.invite_code}`);
   } catch {
-    prompt("Invite Code (share with friends):", srv.invite_code);
+    prompt("Mã mời (gửi cho bạn bè):", srv.invite_code);
   }
 };
 
 $("btn-add-text").onclick = () =>
-  openModal("Create Text Channel", "channel-name", async (name) => {
+  openModal("Tạo kênh chat", "Tên kênh (VD: chung)", async (name) => {
     await api(`/api/servers/${state.activeServerId}/channels`, {
       method: "POST",
       body: JSON.stringify({ name, kind: "text" }),
@@ -382,13 +398,25 @@ $("btn-add-text").onclick = () =>
   });
 
 $("btn-add-voice").onclick = () =>
-  openModal("Create Voice Channel", "Voice room name", async (name) => {
+  openModal("Tạo kênh voice", "Tên phòng voice", async (name) => {
     await api(`/api/servers/${state.activeServerId}/channels`, {
       method: "POST",
       body: JSON.stringify({ name, kind: "voice" }),
     });
     await selectServer(state.activeServerId);
   });
+
+// ---------------- Stage Expand / Theater Mode ----------------
+function setStageExpanded(expanded) {
+  state.stageExpanded = expanded;
+  $("voice-stage").classList.toggle("expanded", expanded);
+  $("chat-panel").classList.toggle("hidden", expanded);
+  $("btn-stage-expand").textContent = expanded ? "Hiện Chat" : "Toàn vùng";
+  $("btn-toggle-stage-full").textContent = expanded ? "Hiện Chat" : "Mở rộng Stage";
+}
+
+$("btn-stage-expand").onclick = () => setStageExpanded(!state.stageExpanded);
+$("btn-toggle-stage-full").onclick = () => setStageExpanded(!state.stageExpanded);
 
 // ---------------- Voice & WebRTC P2P Mesh ----------------
 async function ensureLocalMic() {
@@ -401,7 +429,7 @@ async function ensureLocalMic() {
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
     return state.localAudioStream;
   } catch (err) {
-    console.warn("No microphone available, joining listen-only:", err);
+    showToast("Không tìm thấy mic — vào chế độ chỉ nghe", false);
     return null;
   }
 }
@@ -416,6 +444,8 @@ async function joinVoiceChannel(channel) {
   $("voice-bar").classList.remove("hidden");
   $("voice-channel-label").textContent = channel.name;
   $("voice-stage").classList.remove("hidden");
+  $("btn-toggle-stage-full").classList.remove("hidden");
+  setStageExpanded(false);
   renderChannels();
   sendWs({ type: "voice_join", channel_id: channel.id });
 }
@@ -439,6 +469,8 @@ function leaveVoice() {
   $("participant-strip").innerHTML = "";
   $("voice-bar").classList.add("hidden");
   $("voice-stage").classList.add("hidden");
+  $("btn-toggle-stage-full").classList.add("hidden");
+  setStageExpanded(false);
   renderChannels();
 }
 
@@ -450,26 +482,29 @@ $("btn-mute").onclick = () => {
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
   }
   $("btn-mute").classList.toggle("muted", state.muted);
-  $("btn-mute").textContent = state.muted ? "Unmute" : "Mic";
+  $("btn-mute").textContent = state.muted ? "Mở Mic" : "Mic";
   sendWs({ type: "voice_update", muted: state.muted });
 };
 
 $("btn-deafen").onclick = () => {
   state.deafened = !state.deafened;
   $("btn-deafen").classList.toggle("muted", state.deafened);
-  $("btn-deafen").textContent = state.deafened ? "Deaf" : "Audio";
+  $("btn-deafen").textContent = state.deafened ? "Mở Loa" : "Loa";
   for (const peer of state.peers.values()) {
     if (peer.audioEl) peer.audioEl.muted = state.deafened;
   }
 };
 
-$("btn-screen").onclick = async () => {
+async function toggleScreenShare() {
   if (state.localScreenStream) {
     stopScreenShare(true);
   } else {
     await startScreenShare();
   }
-};
+}
+
+$("btn-screen").onclick = toggleScreenShare;
+$("btn-stage-share").onclick = toggleScreenShare;
 
 async function startScreenShare() {
   try {
@@ -479,14 +514,16 @@ async function startScreenShare() {
     });
     state.localScreenStream = stream;
     $("btn-screen").classList.add("active");
-    $("btn-screen").textContent = "Stop";
+    $("btn-screen").textContent = "Dừng";
+    $("btn-stage-share").textContent = "Dừng Share";
 
     const [videoTrack] = stream.getVideoTracks();
     if (videoTrack) {
       videoTrack.onended = () => stopScreenShare(true);
     }
 
-    upsertVideoTile("local", `${state.user.username} (You)`, stream, true);
+    upsertVideoTile("local", `${state.user.username} (Bạn)`, stream, true);
+    setStageExpanded(true);
 
     for (const peer of state.peers.values()) {
       for (const track of stream.getTracks()) {
@@ -496,7 +533,7 @@ async function startScreenShare() {
     }
     sendWs({ type: "voice_update", screen_sharing: true });
   } catch (err) {
-    console.warn("Screen share cancelled or failed:", err);
+    showToast("Đã hủy hoặc không thể share màn hình", true);
   }
 }
 
@@ -513,6 +550,7 @@ function stopScreenShare(notifyServer) {
   removeVideoTile("local");
   $("btn-screen").classList.remove("active");
   $("btn-screen").textContent = "Share";
+  $("btn-stage-share").textContent = "Share màn hình";
   if (notifyServer && state.activeVoiceChannelId !== null) {
     sendWs({ type: "voice_update", screen_sharing: false });
   }
@@ -592,7 +630,8 @@ function createPeerConnection(peerId, peerUsername) {
   pc.ontrack = ({ track, streams }) => {
     const stream = streams[0] || new MediaStream([track]);
     if (track.kind === "video") {
-      upsertVideoTile(`peer-${peerId}`, `${peer.username}'s Screen`, stream, false);
+      upsertVideoTile(`peer-${peerId}`, `${peer.username} đang share màn hình`, stream, false);
+      setStageExpanded(true);
       track.onended = () => removeVideoTile(`peer-${peerId}`);
     } else if (track.kind === "audio") {
       if (!peer.audioEl) {
@@ -657,23 +696,60 @@ function closePeer(peerId) {
   state.peers.delete(peerId);
 }
 
+async function toggleTileFullscreen(tile) {
+  try {
+    if (document.fullscreenElement === tile) {
+      await document.exitFullscreen();
+    } else {
+      await tile.requestFullscreen();
+    }
+  } catch {
+    showToast("Trình duyệt không hỗ trợ toàn màn hình cho khung này", true);
+  }
+}
+
 function upsertVideoTile(tileId, label, stream, muted) {
   let tile = document.getElementById(`tile-${tileId}`);
   if (!tile) {
     tile = document.createElement("div");
     tile.id = `tile-${tileId}`;
     tile.className = "video-tile";
-    tile.onclick = () => {
-      if (document.fullscreenElement) document.exitFullscreen();
-      else tile.requestFullscreen?.();
-    };
+
     const video = document.createElement("video");
     video.autoplay = true;
     video.playsInline = true;
     video.muted = muted;
+    video.ondblclick = () => toggleTileFullscreen(tile);
+
+    const actions = document.createElement("div");
+    actions.className = "video-actions";
+
+    const focusBtn = document.createElement("button");
+    focusBtn.className = "video-act-btn";
+    focusBtn.type = "button";
+    focusBtn.textContent = "Tiêu điểm";
+    focusBtn.onclick = (e) => {
+      e.stopPropagation();
+      tile.classList.toggle("focused");
+    };
+
+    const fsBtn = document.createElement("button");
+    fsBtn.className = "video-act-btn";
+    fsBtn.type = "button";
+    fsBtn.textContent = "Toàn màn hình";
+    fsBtn.onclick = (e) => {
+      e.stopPropagation();
+      toggleTileFullscreen(tile);
+    };
+
+    actions.appendChild(focusBtn);
+    actions.appendChild(fsBtn);
+
     const tag = document.createElement("div");
     tag.className = "video-label";
+
     tile.appendChild(video);
+    tile.appendChild(actions);
     tile.appendChild(tag);
     $("video-grid").appendChild(tile);
   }
@@ -683,7 +759,12 @@ function upsertVideoTile(tileId, label, stream, muted) {
 
 function removeVideoTile(tileId) {
   const tile = document.getElementById(`tile-${tileId}`);
-  if (tile) tile.remove();
+  if (tile) {
+    if (document.fullscreenElement === tile) {
+      document.exitFullscreen().catch(() => {});
+    }
+    tile.remove();
+  }
 }
 
 function renderVoiceStage() {
@@ -693,7 +774,7 @@ function renderVoiceStage() {
   for (const p of parts) {
     const chip = document.createElement("div");
     chip.className = "participant-chip";
-    const status = [p.muted ? "Muted" : "Live", p.screen_sharing ? "Sharing" : ""]
+    const status = [p.muted ? "Tắt mic" : "Đang bật mic", p.screen_sharing ? "LIVE" : ""]
       .filter(Boolean)
       .join(" • ");
     chip.textContent = `${p.username} (${status})`;

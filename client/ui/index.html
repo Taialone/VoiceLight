@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,35 +7,36 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Auth Overlay -->
+  <!-- Toast container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Auth Overlay (no Server URL input) -->
   <div id="auth-overlay" class="auth-overlay">
     <div class="auth-card">
       <div class="auth-brand">
-        <div class="brand-dot"></div>
-        <h1>VoiceLight</h1>
+        <div class="brand-logo">VL</div>
+        <div>
+          <h1>VoiceLight</h1>
+          <p class="auth-sub">Chat, Voice &amp; Share màn hình siêu nhẹ</p>
+        </div>
       </div>
-      <p class="auth-sub">Lightweight chat, voice &amp; screen share</p>
 
       <div class="auth-tabs">
-        <button id="tab-login" class="tab-btn active" type="button">Login</button>
-        <button id="tab-register" class="tab-btn" type="button">Register</button>
+        <button id="tab-login" class="tab-btn active" type="button">Đăng nhập</button>
+        <button id="tab-register" class="tab-btn" type="button">Đăng ký</button>
       </div>
 
       <form id="auth-form">
         <label>
-          Server URL
-          <input id="server-url-input" type="url" value="http://127.0.0.1:3000" required />
+          Tên tài khoản
+          <input id="username-input" type="text" placeholder="3-32 ký tự (a-z, 0-9, _ -)" minlength="3" maxlength="32" autocomplete="username" required />
         </label>
         <label>
-          Username
-          <input id="username-input" type="text" placeholder="3-32 chars (a-z, 0-9, _ -)" minlength="3" maxlength="32" required />
-        </label>
-        <label>
-          Password
-          <input id="password-input" type="password" placeholder="At least 6 characters" minlength="6" required />
+          Mật khẩu
+          <input id="password-input" type="password" placeholder="Ít nhất 6 ký tự" minlength="6" autocomplete="current-password" required />
         </label>
         <div id="auth-error" class="error-banner hidden"></div>
-        <button id="auth-submit" class="btn-primary" type="submit">Login</button>
+        <button id="auth-submit" class="btn-primary btn-lg" type="submit">Đăng nhập</button>
       </form>
     </div>
   </div>
@@ -46,30 +47,30 @@
     <aside class="server-rail">
       <div id="server-list" class="server-list"></div>
       <div class="rail-divider"></div>
-      <button id="btn-create-server" class="rail-btn accent" title="Create Server">+</button>
-      <button id="btn-join-server" class="rail-btn" title="Join Server by Invite">Join</button>
+      <button id="btn-create-server" class="rail-btn accent" title="Tạo máy chủ mới">+</button>
+      <button id="btn-join-server" class="rail-btn" title="Tham gia bằng mã mời">Join</button>
     </aside>
 
     <!-- Channel Sidebar -->
     <aside class="channel-sidebar">
       <header class="server-header">
-        <span id="current-server-name" class="server-title">Select a Server</span>
-        <button id="btn-copy-invite" class="btn-icon hidden" title="Copy Invite Code">Invite</button>
+        <span id="current-server-name" class="server-title">Chọn máy chủ</span>
+        <button id="btn-copy-invite" class="btn-icon hidden" title="Sao chép mã mời">Mã mời</button>
       </header>
 
       <div class="channel-scroll">
         <div class="channel-section">
           <div class="section-header">
-            <span>TEXT CHANNELS</span>
-            <button id="btn-add-text" class="btn-plus hidden" title="Create Text Channel">+</button>
+            <span>KÊNH CHAT</span>
+            <button id="btn-add-text" class="btn-plus hidden" title="Tạo kênh chat">+</button>
           </div>
           <div id="text-channels" class="channel-list"></div>
         </div>
 
         <div class="channel-section">
           <div class="section-header">
-            <span>VOICE CHANNELS</span>
-            <button id="btn-add-voice" class="btn-plus hidden" title="Create Voice Channel">+</button>
+            <span>KÊNH VOICE</span>
+            <button id="btn-add-voice" class="btn-plus hidden" title="Tạo kênh voice">+</button>
           </div>
           <div id="voice-channels" class="channel-list"></div>
         </div>
@@ -79,16 +80,16 @@
       <div id="voice-bar" class="voice-bar hidden">
         <div class="voice-bar-info">
           <span class="voice-connected-dot"></span>
-          <div>
-            <div class="voice-bar-title">Voice Connected</div>
+          <div class="voice-bar-text">
+            <div class="voice-bar-title">Đã kết nối Voice</div>
             <div id="voice-channel-label" class="voice-bar-sub">-</div>
           </div>
         </div>
         <div class="voice-bar-actions">
-          <button id="btn-mute" class="ctrl-btn" title="Mute / Unmute">Mic</button>
-          <button id="btn-deafen" class="ctrl-btn" title="Deafen / Undeafen">Audio</button>
-          <button id="btn-screen" class="ctrl-btn" title="Share Screen">Share</button>
-          <button id="btn-leave-voice" class="ctrl-btn danger" title="Disconnect">Leave</button>
+          <button id="btn-mute" class="ctrl-btn" title="Bật/Tắt Mic">Mic</button>
+          <button id="btn-deafen" class="ctrl-btn" title="Tắt/Bật Loa">Loa</button>
+          <button id="btn-screen" class="ctrl-btn" title="Share màn hình">Share</button>
+          <button id="btn-leave-voice" class="ctrl-btn danger" title="Rời phòng">Rời</button>
         </div>
       </div>
 
@@ -98,31 +99,42 @@
           <div id="user-avatar" class="avatar-sm">U</div>
           <span id="current-username" class="username-label">-</span>
         </div>
-        <button id="btn-logout" class="btn-icon" title="Logout">Logout</button>
+        <button id="btn-logout" class="btn-icon" title="Đăng xuất">Thoát</button>
       </footer>
     </aside>
 
     <!-- Main Stage -->
     <main class="main-stage">
       <header class="chat-header">
-        <span id="active-channel-title"># welcome</span>
-        <span id="ws-status" class="ws-pill offline">Offline</span>
+        <div class="header-left">
+          <span id="active-channel-title"># chào mừng</span>
+        </div>
+        <div class="header-right">
+          <button id="btn-toggle-stage-full" class="btn-icon hidden" title="Mở rộng / Thu gọn khu vực Voice & Share">Mở rộng Stage</button>
+          <span id="ws-status" class="ws-pill offline">Offline</span>
+        </div>
       </header>
 
       <!-- Voice & Screen Share Stage -->
       <section id="voice-stage" class="voice-stage hidden">
         <div id="video-grid" class="video-grid"></div>
-        <div id="participant-strip" class="participant-strip"></div>
+        <div class="stage-footer">
+          <div id="participant-strip" class="participant-strip"></div>
+          <div class="stage-controls">
+            <button id="btn-stage-share" class="btn-icon accent-soft">Share màn hình</button>
+            <button id="btn-stage-expand" class="btn-icon">Toàn vùng</button>
+          </div>
+        </div>
       </section>
 
       <!-- Text Chat -->
-      <section class="chat-panel">
+      <section id="chat-panel" class="chat-panel">
         <div id="messages-list" class="messages-list">
-          <div class="empty-state">Create or join a server to start chatting.</div>
+          <div class="empty-state">Tạo hoặc tham gia một máy chủ để bắt đầu trò chuyện.</div>
         </div>
         <form id="chat-form" class="chat-form">
-          <input id="chat-input" type="text" placeholder="Message #channel" maxlength="2000" disabled />
-          <button id="chat-send-btn" class="btn-primary" type="submit" disabled>Send</button>
+          <input id="chat-input" type="text" placeholder="Nhắn tin vào #kênh..." maxlength="2000" disabled />
+          <button id="chat-send-btn" class="btn-primary" type="submit" disabled>Gửi</button>
         </form>
       </section>
     </main>
@@ -138,8 +150,8 @@
       <form id="modal-form">
         <input id="modal-input" type="text" required />
         <div class="modal-actions">
-          <button id="modal-cancel" class="btn-secondary" type="button">Cancel</button>
-          <button class="btn-primary" type="submit">Confirm</button>
+          <button id="modal-cancel" class="btn-secondary" type="button">Hủy</button>
+          <button class="btn-primary" type="submit">Xác nhận</button>
         </div>
       </form>
     </div>
