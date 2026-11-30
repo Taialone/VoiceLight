@@ -63,7 +63,7 @@ async fn broadcast_voice_state(
     channel_id: i64,
     participants: Vec<VoiceParticipant>,
 ) {
-    let Ok(members) = state.db.list_server_member_ids(server_id) else {
+    let Ok(members) = state.db.list_server_member_ids(server_id).await else {
         return;
     };
     let payload = json!({
@@ -113,7 +113,7 @@ async fn handle_socket(state: AppState, user_id: i64, username: String, socket: 
                 if trimmed.is_empty() || trimmed.len() > 2000 {
                     continue;
                 }
-                let Ok(Some(channel)) = state.db.get_channel(channel_id) else {
+                let Ok(Some(channel)) = state.db.get_channel(channel_id).await else {
                     continue;
                 };
                 if channel.kind != "text" {
@@ -122,14 +122,19 @@ async fn handle_socket(state: AppState, user_id: i64, username: String, socket: 
                 if !state
                     .db
                     .is_server_member(channel.server_id, user_id)
+                    .await
                     .unwrap_or(false)
                 {
                     continue;
                 }
-                let Ok(saved) = state.db.create_message(channel_id, user_id, &username, trimmed) else {
+                let Ok(saved) = state
+                    .db
+                    .create_message(channel_id, user_id, &username, trimmed)
+                    .await
+                else {
                     continue;
                 };
-                let Ok(members) = state.db.list_server_member_ids(channel.server_id) else {
+                let Ok(members) = state.db.list_server_member_ids(channel.server_id).await else {
                     continue;
                 };
                 let payload = json!({
@@ -140,7 +145,7 @@ async fn handle_socket(state: AppState, user_id: i64, username: String, socket: 
                 state.hub.broadcast_to_users(&members, &payload).await;
             }
             ClientEvent::VoiceJoin { channel_id } => {
-                let Ok(Some(channel)) = state.db.get_channel(channel_id) else {
+                let Ok(Some(channel)) = state.db.get_channel(channel_id).await else {
                     continue;
                 };
                 if channel.kind != "voice" {
@@ -149,6 +154,7 @@ async fn handle_socket(state: AppState, user_id: i64, username: String, socket: 
                 if !state
                     .db
                     .is_server_member(channel.server_id, user_id)
+                    .await
                     .unwrap_or(false)
                 {
                     continue;

@@ -15,16 +15,29 @@ async fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
 
-    let db_path = std::env::var("VOICELIGHT_DB").unwrap_or_else(|_| "voicelight.db".to_string());
-    let db = Db::open(&db_path).expect("failed to open SQLite database");
+    let db = match std::env::var("DATABASE_URL") {
+        Ok(url) if !url.trim().is_empty() => {
+            println!("Connecting to PostgreSQL database...");
+            Db::connect_postgres(url.trim())
+                .await
+                .expect("failed to connect to PostgreSQL")
+        }
+        _ => {
+            let db_path =
+                std::env::var("VOICELIGHT_DB").unwrap_or_else(|_| "voicelight.db".to_string());
+            Db::open_sqlite(&db_path)
+                .await
+                .expect("failed to open SQLite database")
+        }
+    };
 
-    let jwt_secret = std::env::var("VOICELIGHT_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            db.get_or_create_jwt_secret()
-                .expect("failed to initialize jwt_secret")
-        });
+    let jwt_secret = match std::env::var("VOICELIGHT_SECRET") {
+        Ok(s) if !s.is_empty() => s,
+        _ => db
+            .get_or_create_jwt_secret()
+            .await
+            .expect("failed to initialize jwt_secret"),
+    };
 
     let state = AppState {
         db,

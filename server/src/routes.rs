@@ -92,6 +92,7 @@ pub async fn register(
     if state
         .db
         .find_user_by_username(username)
+        .await
         .map_err(internal_err)?
         .is_some()
     {
@@ -105,6 +106,7 @@ pub async fn register(
     let user = state
         .db
         .create_user(username, &password_hash)
+        .await
         .map_err(internal_err)?;
     let token = create_token(user.id, &user.username, &state.jwt_secret).map_err(internal_err)?;
 
@@ -119,6 +121,7 @@ pub async fn login(
     let Some((user, hash)) = state
         .db
         .find_user_by_username(username)
+        .await
         .map_err(internal_err)?
     else {
         return Err(ApiError(
@@ -145,6 +148,7 @@ pub async fn me(
     let user = state
         .db
         .find_user_by_id(auth.user_id)
+        .await
         .map_err(internal_err)?
         .ok_or_else(|| not_found("User not found"))?;
     Ok(Json(json!({ "user": user })))
@@ -157,6 +161,7 @@ pub async fn list_servers(
     let servers = state
         .db
         .list_user_servers(auth.user_id)
+        .await
         .map_err(internal_err)?;
     Ok(Json(json!({ "servers": servers })))
 }
@@ -174,6 +179,7 @@ pub async fn create_server(
     let (server, channels) = state
         .db
         .create_server(name, auth.user_id)
+        .await
         .map_err(internal_err)?;
     Ok((
         StatusCode::CREATED,
@@ -194,6 +200,7 @@ pub async fn join_server(
     let server = state
         .db
         .join_server_by_invite(code, auth.user_id)
+        .await
         .map_err(internal_err)?
         .ok_or_else(|| not_found("Invalid invite code"))?;
 
@@ -208,12 +215,13 @@ pub async fn list_channels(
     if !state
         .db
         .is_server_member(server_id, auth.user_id)
+        .await
         .map_err(internal_err)?
     {
         return Err(forbidden("Not a member of this server"));
     }
 
-    let channels = state.db.list_channels(server_id).map_err(internal_err)?;
+    let channels = state.db.list_channels(server_id).await.map_err(internal_err)?;
     let voice_ids: Vec<i64> = channels
         .iter()
         .filter(|c| c.kind == "voice")
@@ -236,6 +244,7 @@ pub async fn create_channel(
     if !state
         .db
         .is_server_member(server_id, auth.user_id)
+        .await
         .map_err(internal_err)?
     {
         return Err(forbidden("Not a member of this server"));
@@ -252,6 +261,7 @@ pub async fn create_channel(
     let channel = state
         .db
         .create_channel(server_id, name, &payload.kind)
+        .await
         .map_err(internal_err)?;
 
     Ok((StatusCode::CREATED, Json(json!({ "channel": channel }))))
@@ -266,12 +276,14 @@ pub async fn list_messages(
     let channel = state
         .db
         .get_channel(channel_id)
+        .await
         .map_err(internal_err)?
         .ok_or_else(|| not_found("Channel not found"))?;
 
     if !state
         .db
         .is_server_member(channel.server_id, auth.user_id)
+        .await
         .map_err(internal_err)?
     {
         return Err(forbidden("Not a member of this server"));
@@ -281,6 +293,7 @@ pub async fn list_messages(
     let messages = state
         .db
         .list_messages(channel_id, limit)
+        .await
         .map_err(internal_err)?;
 
     Ok(Json(json!({ "messages": messages })))

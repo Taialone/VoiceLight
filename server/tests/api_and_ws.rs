@@ -14,9 +14,9 @@ use voicelight_server::{
     state::{AppState, WsHub},
 };
 
-fn test_state() -> AppState {
+async fn test_state() -> AppState {
     AppState {
-        db: Db::open_in_memory().unwrap(),
+        db: Db::open_in_memory().await.unwrap(),
         jwt_secret: "test_secret_key_for_voicelight".to_string(),
         hub: Arc::new(WsHub::new()),
     }
@@ -51,7 +51,7 @@ async fn json_request(
 
 #[tokio::test]
 async fn auth_register_login_and_me() {
-    let app = build_app(test_state(), None);
+    let app = build_app(test_state().await, None);
 
     // Register user
     let (status, reg) = json_request(
@@ -111,7 +111,7 @@ async fn auth_register_login_and_me() {
 
 #[tokio::test]
 async fn servers_channels_and_membership_guards() {
-    let app = build_app(test_state(), None);
+    let app = build_app(test_state().await, None);
 
     let (_, u1) = json_request(
         &app,
@@ -184,7 +184,7 @@ async fn servers_channels_and_membership_guards() {
 
 #[tokio::test]
 async fn websocket_chat_and_voice_signaling() {
-    let state = test_state();
+    let state = test_state().await;
     let app = build_app(state.clone(), None);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -193,10 +193,10 @@ async fn websocket_chat_and_voice_signaling() {
     });
 
     // Seed two users and a server with text + voice channels via Db
-    let alice = state.db.create_user("alice", "hash1").unwrap();
-    let bob = state.db.create_user("bob", "hash2").unwrap();
-    let (srv, channels) = state.db.create_server("Squad", alice.id).unwrap();
-    state.db.join_server_by_invite(&srv.invite_code, bob.id).unwrap();
+    let alice = state.db.create_user("alice", "hash1").await.unwrap();
+    let bob = state.db.create_user("bob", "hash2").await.unwrap();
+    let (srv, channels) = state.db.create_server("Squad", alice.id).await.unwrap();
+    state.db.join_server_by_invite(&srv.invite_code, bob.id).await.unwrap();
 
     let text_ch_id = channels.iter().find(|c| c.kind == "text").unwrap().id;
     let voice_ch_id = channels.iter().find(|c| c.kind == "voice").unwrap().id;
@@ -234,7 +234,7 @@ async fn websocket_chat_and_voice_signaling() {
     // Drain Alice's own chat_message echo
     let _ = ws_alice.next().await;
 
-    let saved = state.db.list_messages(text_ch_id, 10).unwrap();
+    let saved = state.db.list_messages(text_ch_id, 10).await.unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].content, "Hello Bob!");
 
