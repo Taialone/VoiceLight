@@ -1,0 +1,46 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use voicelight_server::{
+    build_app,
+    db::Db,
+    state::{AppState, WsHub},
+};
+
+#[tokio::main]
+async fn main() {
+    let port: u16 = std::env::var("VOICELIGHT_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3000);
+
+    let db_path = std::env::var("VOICELIGHT_DB").unwrap_or_else(|_| "voicelight.db".to_string());
+    let db = Db::open(&db_path).expect("failed to open SQLite database");
+
+    let jwt_secret = std::env::var("VOICELIGHT_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            db.get_or_create_jwt_secret()
+                .expect("failed to initialize jwt_secret")
+        });
+
+    let state = AppState {
+        db,
+        jwt_secret,
+        hub: Arc::new(WsHub::new()),
+    };
+
+    let static_dir = PathBuf::from("client/ui");
+    let app = build_app(state, Some(static_dir));
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    println!("VoiceLight server listening on http://{addr}");
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("failed to bind TCP listener");
+    axum::serve(listener, app)
+        .await
+        .expect("server exited with error");
+}
