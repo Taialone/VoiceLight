@@ -697,3 +697,43 @@ input:focus { border-color: var(--accent); }
 
 .modal-card form { display: flex; flex-direction: column; gap: 12px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.capture-modal-card { width: 520px; max-height: 75vh; }
+.capture-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.capture-sources-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 55vh;
+  padding-right: 4px;
+}
+.capture-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.4px;
+  margin-top: 6px;
+}
+.capture-source-item {
+  width: 100%;
+  text-align: left;
+  background: var(--bg-rail);
+  border: 1px solid #393b42;
+  color: var(--text-bright);
+  padding: 10px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.capture-source-item:hover { border-color: var(--accent); background: var(--bg-elevated); }
+.capture-source-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.capture-source-sub { font-size: 11px; color: var(--text-muted); flex-shrink: 0; }

@@ -29,6 +29,9 @@ const state = {
   muted: false,
   deafened: false,
   localAudioStream: null,
+  rawMicStream: null,
+  audioCtx: null,
+  noiseGateTimer: null,
   localScreenStream: null,
   nativeCaptureTimer: null,
   peers: new Map(), // peerUserId -> { pc, polite, makingOffer, ignoreOffer, username, screenSenders: [], audioEl }
@@ -420,13 +423,73 @@ $("btn-stage-expand").onclick = () => setStageExpanded(!state.stageExpanded);
 $("btn-toggle-stage-full").onclick = () => setStageExpanded(!state.stageExpanded);
 
 // ---------------- Voice & WebRTC P2P Mesh ----------------
+function buildFilteredMicStream(rawStream) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return rawStream;
+
+  const ctx = new AudioCtx({ latencyHint: "interactive" });
+  const source = ctx.createMediaStreamSource(rawStream);
+
+  // Cut low-frequency fan/desk hum below 85 Hz
+  const highpass = ctx.createBiquadFilter();
+  highpass.type = "highpass";
+  highpass.frequency.value = 85;
+  highpass.Q.value = 0.7;
+
+  // Gentle voice leveling
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -24;
+  compressor.ratio.value = 4;
+  compressor.attack.value = 0.005;
+  compressor.release.value = 0.15;
+
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  const timeData = new Uint8Array(analyser.fftSize);
+
+  const gateGain = ctx.createGain();
+  gateGain.gain.value = 0;
+
+  const dest = ctx.createMediaStreamDestination();
+  source.connect(highpass);
+  highpass.connect(compressor);
+  compressor.connect(analyser);
+  compressor.connect(gateGain);
+  gateGain.connect(dest);
+
+  let holdUntil = 0;
+  const gateTimer = setInterval(() => {
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    analyser.getByteTimeDomainData(timeData);
+    let sumSq = 0;
+    for (let i = 0; i < timeData.length; i++) {
+      const v = (timeData[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / timeData.length);
+    const now = performance.now();
+    if (rms > 0.015) {
+      holdUntil = now + 260; // 260ms hangover avoids chopping word endings
+      gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.015);
+    } else if (now > holdUntil) {
+      gateGain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+    }
+  }, 25);
+
+  state.audioCtx = ctx;
+  state.noiseGateTimer = gateTimer;
+  return dest.stream;
+}
+
 async function ensureLocalMic() {
   if (state.localAudioStream) return state.localAudioStream;
   try {
-    state.localAudioStream = await navigator.mediaDevices.getUserMedia({
+    const raw = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     });
+    state.rawMicStream = raw;
+    state.localAudioStream = buildFilteredMicStream(raw);
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
     return state.localAudioStream;
   } catch (err) {
@@ -458,6 +521,18 @@ function leaveVoice() {
 
   stopScreenShare(false);
 
+  if (state.noiseGateTimer) {
+    clearInterval(state.noiseGateTimer);
+    state.noiseGateTimer = null;
+  }
+  if (state.audioCtx) {
+    state.audioCtx.close().catch(() => {});
+    state.audioCtx = null;
+  }
+  if (state.rawMicStream) {
+    state.rawMicStream.getTracks().forEach((t) => t.stop());
+    state.rawMicStream = null;
+  }
   if (state.localAudioStream) {
     state.localAudioStream.getTracks().forEach((t) => t.stop());
     state.localAudioStream = null;
@@ -507,14 +582,57 @@ async function toggleScreenShare() {
 $("btn-screen").onclick = toggleScreenShare;
 $("btn-stage-share").onclick = toggleScreenShare;
 
+function pickNativeCaptureSource() {
+  return new Promise(async (resolve) => {
+    const invoke = window.__TAURI__?.core?.invoke;
+    const sources = await invoke("list_capture_sources");
+    const list = $("capture-sources-list");
+    list.innerHTML = "";
+
+    const monitors = sources.filter((s) => s.kind === "monitor");
+    const windows = sources.filter((s) => s.kind === "window");
+
+    const addGroup = (label, items) => {
+      if (items.length === 0) return;
+      const head = document.createElement("div");
+      head.className = "capture-group-title";
+      head.textContent = label;
+      list.appendChild(head);
+      for (const s of items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "capture-source-item";
+        btn.innerHTML = `<span class="capture-source-title">${escapeHtml(s.title)}</span><span class="capture-source-sub">${escapeHtml(s.subtitle)}</span>`;
+        btn.onclick = () => {
+          $("capture-modal").classList.add("hidden");
+          resolve(s);
+        };
+        list.appendChild(btn);
+      }
+    };
+
+    addGroup("MÀN HÌNH", monitors);
+    addGroup("ỨNG DỤNG / CỬA SỔ", windows);
+
+    $("capture-cancel").onclick = () => {
+      $("capture-modal").classList.add("hidden");
+      resolve(null);
+    };
+    $("capture-modal").classList.remove("hidden");
+  });
+}
+
 async function startNativeScreenStream() {
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return null;
 
-  await invoke("start_native_capture", { monitorId: null });
+  const picked = await pickNativeCaptureSource();
+  if (!picked) throw new Error("cancelled");
+
+  await invoke("start_native_capture", { kind: picked.kind, id: picked.id });
   const canvas = document.createElement("canvas");
-  canvas.width = 1280;
-  canvas.height = 720;
+  canvas.width = 1920;
+  canvas.height = 1080;
   const ctx = canvas.getContext("2d");
 
   let busy = false;
@@ -535,9 +653,9 @@ async function startNativeScreenStream() {
     } catch {} finally {
       busy = false;
     }
-  }, 42);
+  }, 33);
 
-  return canvas.captureStream(24);
+  return canvas.captureStream(30);
 }
 
 async function startScreenShare() {

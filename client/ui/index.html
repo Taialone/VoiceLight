@@ -157,6 +157,17 @@
     </div>
   </div>
 
+  <!-- Screen / App Picker Modal (for native Rust capture) -->
+  <div id="capture-modal" class="modal-backdrop hidden">
+    <div class="modal-card capture-modal-card">
+      <div class="capture-modal-head">
+        <h3>Chọn màn hình hoặc ứng dụng để Share</h3>
+        <button id="capture-cancel" class="btn-icon" type="button">Đóng</button>
+      </div>
+      <div id="capture-sources-list" class="capture-sources-list"></div>
+    </div>
+  </div>
+
   <script type="module" src="app.js"></script>
 </body>
 </html>
