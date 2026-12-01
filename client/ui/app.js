@@ -1,3 +1,5 @@
+import { RnnoiseWorkletNode, loadRnnoise } from "./rnnoise/index.js";
+
 const RENDER_SERVER_URL = "https://voicelight.onrender.com";
 const DEFAULT_SERVER_URL =
   window.location.protocol.startsWith("http") &&
@@ -56,6 +58,7 @@ const state = {
   outputDeviceId: localStorage.getItem("vl_output_device") || "",
   inputVolume: parseFloat(localStorage.getItem("vl_input_vol") || "1.3"),
   outputVolume: parseFloat(localStorage.getItem("vl_output_vol") || "1.0"),
+  aiNoiseEnabled: localStorage.getItem("vl_ai_noise") !== "false",
   noiseGateEnabled: localStorage.getItem("vl_noise_gate") === "true",
   gateThreshold: parseFloat(localStorage.getItem("vl_gate_threshold") || "0.006"),
   nativeCaptureEnabled: localStorage.getItem("vl_native_capture") === "true",
@@ -68,6 +71,8 @@ const state = {
   localAudioStream: null,
   rawMicStream: null,
   audioCtx: null,
+  rnnoiseNode: null,
+  rnnoiseWasmBinary: null,
   remoteAudioCtx: null,
   inputGainNode: null,
   noiseGateTimer: null,
@@ -639,6 +644,7 @@ function syncSettingsUI() {
   $("val-input-vol").textContent = `${Math.round(state.inputVolume * 100)}%`;
   $("slider-output-vol").value = Math.round(state.outputVolume * 100);
   $("val-output-vol").textContent = `${Math.round(state.outputVolume * 100)}%`;
+  $("chk-ai-noise").checked = state.aiNoiseEnabled;
   $("chk-noise-gate").checked = state.noiseGateEnabled;
   const threshPct = Math.round(state.gateThreshold * 1000);
   $("slider-gate-threshold").value = threshPct;
@@ -716,6 +722,12 @@ $("slider-output-vol").oninput = async (e) => {
     if (peer.audioEl) peer.audioEl.volume = state.outputVolume;
   }
   if (state.testAudioEl) state.testAudioEl.volume = state.outputVolume;
+};
+
+$("chk-ai-noise").onchange = async (e) => {
+  state.aiNoiseEnabled = e.target.checked;
+  localStorage.setItem("vl_ai_noise", String(state.aiNoiseEnabled));
+  await reacquireMicAndReplaceTracks();
 };
 
 $("chk-noise-gate").onchange = (e) => {
@@ -819,6 +831,13 @@ function teardownMicPipeline() {
     clearInterval(state.noiseGateTimer);
     state.noiseGateTimer = null;
   }
+  if (state.rnnoiseNode) {
+    try {
+      state.rnnoiseNode.destroy();
+      state.rnnoiseNode.disconnect();
+    } catch {}
+    state.rnnoiseNode = null;
+  }
   if (state.audioCtx) {
     state.audioCtx.close().catch(() => {});
     state.audioCtx = null;
@@ -836,13 +855,23 @@ function teardownMicPipeline() {
 }
 
 async function buildFilteredMicStream(rawStream, forceGraph = false) {
-  if (!forceGraph && !state.noiseGateEnabled && Math.abs(state.inputVolume - 1.0) < 0.01) {
+  if (
+    !forceGraph &&
+    !state.aiNoiseEnabled &&
+    !state.noiseGateEnabled &&
+    Math.abs(state.inputVolume - 1.0) < 0.01
+  ) {
     return rawStream;
   }
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return rawStream;
 
-  const ctx = new AudioCtx({ latencyHint: "interactive" });
+  let ctx;
+  try {
+    ctx = new AudioCtx({ sampleRate: 48000, latencyHint: "interactive" });
+  } catch {
+    ctx = new AudioCtx({ latencyHint: "interactive" });
+  }
   if (ctx.state === "suspended") {
     await ctx.resume().catch(() => {});
   }
@@ -855,6 +884,29 @@ async function buildFilteredMicStream(rawStream, forceGraph = false) {
   highpass.frequency.value = 85;
   highpass.Q.value = 0.7;
 
+  // Optional AI RNNoise node (requires 48kHz)
+  let postFilterNode = highpass;
+  if (state.aiNoiseEnabled && ctx.sampleRate === 48000 && ctx.audioWorklet) {
+    try {
+      if (!state.rnnoiseWasmBinary) {
+        state.rnnoiseWasmBinary = await loadRnnoise({
+          url: "./rnnoise/rnnoise.wasm",
+          simdUrl: "./rnnoise/rnnoise.wasm",
+        });
+      }
+      await ctx.audioWorklet.addModule("./rnnoise/workletProcessor.js");
+      const rnnoise = new RnnoiseWorkletNode(ctx, {
+        maxChannels: 1,
+        wasmBinary: state.rnnoiseWasmBinary,
+      });
+      highpass.connect(rnnoise);
+      state.rnnoiseNode = rnnoise;
+      postFilterNode = rnnoise;
+    } catch (err) {
+      console.warn("RNNoise init failed, falling back to highpass+compressor:", err);
+    }
+  }
+
   // Gentle voice leveling
   const compressor = ctx.createDynamicsCompressor();
   compressor.threshold.value = -24;
@@ -862,7 +914,7 @@ async function buildFilteredMicStream(rawStream, forceGraph = false) {
   compressor.attack.value = 0.005;
   compressor.release.value = 0.15;
 
-  // Input volume gain (0% - 200%)
+  // Input volume gain (0% - 300%)
   const inputGain = ctx.createGain();
   inputGain.gain.value = state.inputVolume;
 
@@ -875,7 +927,7 @@ async function buildFilteredMicStream(rawStream, forceGraph = false) {
 
   const dest = ctx.createMediaStreamDestination();
   source.connect(highpass);
-  highpass.connect(compressor);
+  postFilterNode.connect(compressor);
   compressor.connect(inputGain);
   inputGain.connect(analyser);
   inputGain.connect(gateGain);
@@ -921,7 +973,7 @@ async function ensureLocalMic(silent = false) {
   try {
     const audioConstraints = {
       echoCancellation: true,
-      noiseSuppression: true,
+      noiseSuppression: !state.aiNoiseEnabled,
       autoGainControl: true,
     };
     if (state.inputDeviceId) {
@@ -953,12 +1005,21 @@ async function reacquireMicAndReplaceTracks() {
   const newTrack = stream.getAudioTracks()[0];
   if (!newTrack) return;
 
-  for (const peer of state.peers.values()) {
-    const audioSender = peer.pc.getSenders().find((s) => s.track && s.track.kind === "audio");
-    if (audioSender) {
-      await audioSender.replaceTrack(newTrack).catch(() => {});
-    } else {
-      peer.pc.addTrack(newTrack, stream);
+  if (state.lkRoom && window.LivekitClient) {
+    const micPub = state.lkRoom.localParticipant.getTrackPublication(
+      window.LivekitClient.Track.Source.Microphone
+    );
+    if (micPub?.track) {
+      await micPub.track.replaceTrack(newTrack).catch(() => {});
+    }
+  } else {
+    for (const peer of state.peers.values()) {
+      const audioSender = peer.pc.getSenders().find((s) => s.track && s.track.kind === "audio");
+      if (audioSender) {
+        await audioSender.replaceTrack(newTrack).catch(() => {});
+      } else {
+        peer.pc.addTrack(newTrack, stream);
+      }
     }
   }
   if (state.testingMic && state.testAudioEl) {
@@ -1046,7 +1107,7 @@ async function connectLiveKitRoom(lkUrl, lkToken) {
   await room.connect(lkUrl, lkToken);
   state.lkRoom = room;
   playSound("join");
-  if (state.noiseGateEnabled || Math.abs(state.inputVolume - 1.0) >= 0.01) {
+  if (state.aiNoiseEnabled || state.noiseGateEnabled || Math.abs(state.inputVolume - 1.0) >= 0.01) {
     const filtered = await ensureLocalMic(false);
     const micTrack = filtered?.getAudioTracks()[0];
     if (micTrack) {
