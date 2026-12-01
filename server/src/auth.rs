@@ -22,6 +22,59 @@ pub struct Claims {
     pub exp: usize,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LiveKitVideoGrant {
+    #[serde(rename = "roomJoin")]
+    pub room_join: bool,
+    pub room: String,
+    #[serde(rename = "canPublish")]
+    pub can_publish: bool,
+    #[serde(rename = "canSubscribe")]
+    pub can_subscribe: bool,
+    #[serde(rename = "canPublishData")]
+    pub can_publish_data: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LiveKitClaims {
+    pub iss: String,
+    pub sub: String,
+    pub name: String,
+    pub nbf: usize,
+    pub exp: usize,
+    pub video: LiveKitVideoGrant,
+}
+
+pub fn create_livekit_token(
+    api_key: &str,
+    api_secret: &str,
+    identity: &str,
+    name: &str,
+    room: &str,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    let now = Utc::now().timestamp() as usize;
+    let exp = (Utc::now() + Duration::hours(6)).timestamp() as usize;
+    let claims = LiveKitClaims {
+        iss: api_key.to_string(),
+        sub: identity.to_string(),
+        name: name.to_string(),
+        nbf: now.saturating_sub(5),
+        exp,
+        video: LiveKitVideoGrant {
+            room_join: true,
+            room: room.to_string(),
+            can_publish: true,
+            can_subscribe: true,
+            can_publish_data: true,
+        },
+    };
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(api_secret.as_bytes()),
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub user_id: i64,

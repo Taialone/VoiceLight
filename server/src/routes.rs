@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
-    auth::{create_token, hash_password, verify_password, AuthUser},
+    auth::{create_livekit_token, create_token, hash_password, verify_password, AuthUser},
     state::AppState,
 };
 
@@ -297,4 +297,52 @@ pub async fn list_messages(
         .map_err(internal_err)?;
 
     Ok(Json(json!({ "messages": messages })))
+}
+
+pub async fn livekit_token(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(channel_id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    let channel = state
+        .db
+        .get_channel(channel_id)
+        .await
+        .map_err(internal_err)?
+        .ok_or_else(|| not_found("Channel not found"))?;
+
+    if channel.kind != "voice" {
+        return Err(bad_request("LiveKit tokens are only for voice channels"));
+    }
+
+    if !state
+        .db
+        .is_server_member(channel.server_id, auth.user_id)
+        .await
+        .map_err(internal_err)?
+    {
+        return Err(forbidden("Not a member of this server"));
+    }
+
+    let Some(ref cfg) = state.livekit else {
+        return Ok(Json(json!({ "enabled": false })));
+    };
+
+    let room = format!("voicelight-ch-{channel_id}");
+    let identity = auth.user_id.to_string();
+    let token = create_livekit_token(
+        &cfg.api_key,
+        &cfg.api_secret,
+        &identity,
+        &auth.username,
+        &room,
+    )
+    .map_err(internal_err)?;
+
+    Ok(Json(json!({
+        "enabled": true,
+        "url": cfg.url,
+        "token": token,
+        "room": room
+    })))
 }

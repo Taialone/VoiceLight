@@ -76,6 +76,10 @@ const state = {
   testingMic: false,
   testAudioEl: null,
   peers: new Map(), // peerUserId -> { pc, polite, makingOffer, ignoreOffer, username, screenSenders: [], audioEl }
+  useLiveKit: false,
+  lkRoom: null,
+  lkPeers: new Map(), // peerUserId -> { audioEl, rawAudioEl, sourceNode, gainNode }
+  lkLocalScreenPub: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -111,6 +115,11 @@ function unlockAudioPlayback() {
     state.remoteAudioCtx.resume().catch(() => {});
   }
   for (const peer of state.peers.values()) {
+    if (peer.audioEl && peer.audioEl.paused && peer.audioEl.srcObject) {
+      peer.audioEl.play().catch(() => {});
+    }
+  }
+  for (const peer of state.lkPeers.values()) {
     if (peer.audioEl && peer.audioEl.paused && peer.audioEl.srcObject) {
       peer.audioEl.play().catch(() => {});
     }
@@ -580,13 +589,20 @@ $("settings-close").onclick = () => {
 $("select-input-device").onchange = async (e) => {
   state.inputDeviceId = e.target.value;
   localStorage.setItem("vl_input_device", state.inputDeviceId);
-  await reacquireMicAndReplaceTracks();
+  if (state.lkRoom) {
+    await state.lkRoom.switchActiveDevice("audioinput", state.inputDeviceId || "default").catch(() => {});
+  } else {
+    await reacquireMicAndReplaceTracks();
+  }
 };
 
 $("select-output-device").onchange = async (e) => {
   state.outputDeviceId = e.target.value;
   localStorage.setItem("vl_output_device", state.outputDeviceId);
   for (const peer of state.peers.values()) {
+    await applyOutputSettingsToAudio(peer.audioEl);
+  }
+  for (const peer of state.lkPeers.values()) {
     await applyOutputSettingsToAudio(peer.audioEl);
   }
   if (state.testAudioEl) await applyOutputSettingsToAudio(state.testAudioEl);
@@ -606,6 +622,9 @@ $("slider-output-vol").oninput = async (e) => {
   localStorage.setItem("vl_output_vol", String(state.outputVolume));
   $("val-output-vol").textContent = `${e.target.value}%`;
   for (const peer of state.peers.values()) {
+    if (peer.audioEl) peer.audioEl.volume = state.outputVolume;
+  }
+  for (const peer of state.lkPeers.values()) {
     if (peer.audioEl) peer.audioEl.volume = state.outputVolume;
   }
   if (state.testAudioEl) state.testAudioEl.volume = state.outputVolume;
@@ -860,12 +879,95 @@ async function reacquireMicAndReplaceTracks() {
   }
 }
 
+async function connectLiveKitRoom(lkUrl, lkToken) {
+  const { Room, RoomEvent, Track } = window.LivekitClient;
+  const room = new Room({
+    adaptiveStream: true,
+    dynacast: true,
+    audioCaptureDefaults: {
+      deviceId: state.inputDeviceId || undefined,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+
+  room.on(RoomEvent.TrackSubscribed, async (track, publication, participant) => {
+    const peerId = parseInt(participant.identity, 10) || participant.identity;
+    const peerName = participant.name || `User ${peerId}`;
+    if (track.kind === Track.Kind.Video) {
+      const stream = new MediaStream([track.mediaStreamTrack]);
+      upsertVideoTile(`peer-${peerId}`, `${peerName} đang share màn hình`, stream, true);
+      setStageExpanded(true);
+    } else if (track.kind === Track.Kind.Audio) {
+      let peer = state.lkPeers.get(peerId);
+      if (!peer) {
+        peer = { audioEl: null, rawAudioEl: null, sourceNode: null, gainNode: null };
+        state.lkPeers.set(peerId, peer);
+      }
+      await setupPeerAudio(peerId, peer, new MediaStream([track.mediaStreamTrack]));
+    }
+  });
+
+  room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+    const peerId = parseInt(participant.identity, 10) || participant.identity;
+    if (track.kind === Track.Kind.Video) {
+      removeVideoTile(`peer-${peerId}`);
+    } else if (track.kind === Track.Kind.Audio) {
+      const peer = state.lkPeers.get(peerId);
+      if (peer) {
+        if (peer.sourceNode) {
+          try { peer.sourceNode.disconnect(); } catch {}
+        }
+        if (peer.rawAudioEl) peer.rawAudioEl.remove();
+        if (peer.audioEl) peer.audioEl.remove();
+        state.lkPeers.delete(peerId);
+      }
+    }
+  });
+
+  room.on(RoomEvent.LocalTrackPublished, (publication) => {
+    if (publication.source === Track.Source.ScreenShare && publication.track) {
+      const stream = new MediaStream([publication.track.mediaStreamTrack]);
+      state.localScreenStream = stream;
+      upsertVideoTile("local", `${state.user.username} (Bạn)`, stream, true);
+      setStageExpanded(true);
+      updateVoiceButtonsUI();
+      $("btn-stage-share").textContent = "Dừng Share";
+      sendWs({ type: "voice_update", screen_sharing: true });
+    }
+  });
+
+  room.on(RoomEvent.LocalTrackUnpublished, (publication) => {
+    if (publication.source === Track.Source.ScreenShare) {
+      state.localScreenStream = null;
+      state.lkLocalScreenPub = null;
+      removeVideoTile("local");
+      updateVoiceButtonsUI();
+      $("btn-stage-share").textContent = "Share màn hình";
+      if (state.activeVoiceChannelId !== null) {
+        sendWs({ type: "voice_update", screen_sharing: false });
+      }
+    }
+  });
+
+  room.on(RoomEvent.ConnectionStateChanged, () => {
+    renderVoiceStage();
+  });
+
+  await room.connect(lkUrl, lkToken);
+  state.lkRoom = room;
+  await room.localParticipant.setMicrophoneEnabled(!state.muted).catch((err) => {
+    showToast(`Không mở được Mic (${err.message}) — chế độ chỉ nghe`, true);
+  });
+}
+
 async function joinVoiceChannel(channel) {
   if (state.activeVoiceChannelId === channel.id) return;
   if (state.activeVoiceChannelId !== null) {
     leaveVoice();
   }
-  await ensureLocalMic(false);
+
   state.activeVoiceChannelId = channel.id;
   $("voice-bar").classList.remove("hidden");
   $("voice-channel-label").textContent = channel.name;
@@ -873,6 +975,27 @@ async function joinVoiceChannel(channel) {
   $("btn-toggle-stage-full").classList.remove("hidden");
   setStageExpanded(false);
   renderChannels();
+
+  let lkInfo = { enabled: false };
+  try {
+    lkInfo = await api(`/api/channels/${channel.id}/livekit-token`, { method: "POST" });
+  } catch {}
+
+  if (lkInfo.enabled && window.LivekitClient) {
+    try {
+      state.useLiveKit = true;
+      await connectLiveKitRoom(lkInfo.url, lkInfo.token);
+      sendWs({ type: "voice_join", channel_id: channel.id });
+      return;
+    } catch (err) {
+      showToast(`Lỗi kết nối LiveKit: ${err.message}`, true);
+      state.useLiveKit = false;
+      state.lkRoom = null;
+    }
+  }
+
+  state.useLiveKit = false;
+  await ensureLocalMic(false);
   sendWs({ type: "voice_join", channel_id: channel.id });
 }
 
@@ -882,6 +1005,21 @@ function leaveVoice() {
   state.activeVoiceChannelId = null;
 
   stopScreenShare(false);
+
+  if (state.lkRoom) {
+    state.lkRoom.disconnect().catch(() => {});
+    state.lkRoom = null;
+  }
+  state.useLiveKit = false;
+  for (const peer of state.lkPeers.values()) {
+    if (peer.sourceNode) {
+      try { peer.sourceNode.disconnect(); } catch {}
+    }
+    if (peer.rawAudioEl) peer.rawAudioEl.remove();
+    if (peer.audioEl) peer.audioEl.remove();
+  }
+  state.lkPeers.clear();
+
   if (!state.testingMic) {
     teardownMicPipeline();
   }
@@ -901,11 +1039,22 @@ function leaveVoice() {
 $("btn-leave-voice").onclick = leaveVoice;
 
 function applyMicEnabledState() {
-  if (state.localAudioStream) {
+  if (state.lkRoom) {
+    state.lkRoom.localParticipant.setMicrophoneEnabled(!state.muted).catch(() => {});
+  } else if (state.localAudioStream) {
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
   }
   updateVoiceButtonsUI();
   sendWs({ type: "voice_update", muted: state.muted });
+}
+
+function setRemoteAudioMuted(muted) {
+  for (const peer of state.peers.values()) {
+    if (peer.audioEl) peer.audioEl.muted = muted;
+  }
+  for (const peer of state.lkPeers.values()) {
+    if (peer.audioEl) peer.audioEl.muted = muted;
+  }
 }
 
 $("btn-mute").onclick = () => {
@@ -913,9 +1062,7 @@ $("btn-mute").onclick = () => {
     // Unmuting while deafened also turns deafen off (like Discord)
     state.deafened = false;
     state.muted = false;
-    for (const peer of state.peers.values()) {
-      if (peer.audioEl) peer.audioEl.muted = false;
-    }
+    setRemoteAudioMuted(false);
   } else {
     state.muted = !state.muted;
   }
@@ -930,9 +1077,7 @@ $("btn-deafen").onclick = () => {
   } else {
     state.muted = state.mutedBeforeDeafen;
   }
-  for (const peer of state.peers.values()) {
-    if (peer.audioEl) peer.audioEl.muted = state.deafened;
-  }
+  setRemoteAudioMuted(state.deafened);
   applyMicEnabledState();
 };
 
@@ -1033,6 +1178,23 @@ async function startNativeScreenStream() {
 
 async function startScreenShare() {
   try {
+    if (state.lkRoom && window.LivekitClient) {
+      const { Track, VideoPresets } = window.LivekitClient;
+      if (state.nativeCaptureEnabled && window.__TAURI__?.core?.invoke) {
+        const stream = await startNativeScreenStream();
+        const [videoTrack] = stream.getVideoTracks();
+        state.lkLocalScreenPub = await state.lkRoom.localParticipant.publishTrack(videoTrack, {
+          source: Track.Source.ScreenShare,
+        });
+      } else {
+        await state.lkRoom.localParticipant.setScreenShareEnabled(true, {
+          audio: true,
+          resolution: VideoPresets.h1080.resolution,
+        });
+      }
+      return;
+    }
+
     let stream = null;
     if (state.nativeCaptureEnabled && window.__TAURI__?.core?.invoke) {
       stream = await startNativeScreenStream();
@@ -1078,6 +1240,14 @@ function stopScreenShare(notifyServer) {
     state.nativeCaptureCanvas.remove();
     state.nativeCaptureCanvas = null;
   }
+  if (state.lkRoom) {
+    if (state.lkLocalScreenPub?.track) {
+      state.lkRoom.localParticipant.unpublishTrack(state.lkLocalScreenPub.track).catch(() => {});
+      state.lkLocalScreenPub = null;
+    } else {
+      state.lkRoom.localParticipant.setScreenShareEnabled(false).catch(() => {});
+    }
+  }
   if (!state.localScreenStream) return;
   for (const peer of state.peers.values()) {
     for (const sender of peer.screenSenders) {
@@ -1096,6 +1266,7 @@ function stopScreenShare(notifyServer) {
 }
 
 async function syncVoicePeers(participants) {
+  if (state.useLiveKit) return;
   const activeIds = new Set(participants.map((p) => p.user_id));
 
   for (const peerId of Array.from(state.peers.keys())) {
@@ -1121,7 +1292,7 @@ function setPeerVolume(userId, vol) {
   const clamped = Math.max(0, Math.min(2, vol));
   state.peerVolumes[String(userId)] = clamped;
   localStorage.setItem("vl_peer_vols", JSON.stringify(state.peerVolumes));
-  const peer = state.peers.get(userId);
+  const peer = state.peers.get(userId) || state.lkPeers.get(userId);
   if (peer?.gainNode && state.remoteAudioCtx) {
     peer.gainNode.gain.setTargetAtTime(clamped, state.remoteAudioCtx.currentTime, 0.015);
   }
@@ -1405,7 +1576,13 @@ function renderVoiceStage() {
     const chip = document.createElement("div");
     chip.className = "participant-chip";
     const peer = state.peers.get(p.user_id);
-    const iceState = peer ? ` • ${peer.pc.iceConnectionState}` : "";
+    const iceState = state.useLiveKit
+      ? state.lkRoom
+        ? ` • ${state.lkRoom.state}`
+        : ""
+      : peer
+      ? ` • ${peer.pc.iceConnectionState}`
+      : "";
     const status = [p.muted ? "Tắt mic" : "Đang bật mic", p.screen_sharing ? "LIVE" : ""]
       .filter(Boolean)
       .join(" • ");

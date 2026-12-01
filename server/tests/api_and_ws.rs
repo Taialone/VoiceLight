@@ -9,9 +9,10 @@ use tokio_tungstenite::{connect_async, tungstenite::Message as WsMsg};
 use tower::ServiceExt;
 
 use voicelight_server::{
+    auth::LiveKitClaims,
     build_app,
     db::Db,
-    state::{AppState, WsHub},
+    state::{AppState, LiveKitConfig, WsHub},
 };
 
 async fn test_state() -> AppState {
@@ -19,6 +20,7 @@ async fn test_state() -> AppState {
         db: Db::open_in_memory().await.unwrap(),
         jwt_secret: "test_secret_key_for_voicelight".to_string(),
         hub: Arc::new(WsHub::new()),
+        livekit: None,
     }
 }
 
@@ -302,4 +304,59 @@ async fn websocket_chat_and_voice_signaling() {
             .are_in_same_voice_channel(voice_ch_id, alice.id, bob.id)
             .await
     );
+}
+
+#[tokio::test]
+async fn livekit_token_generation() {
+    let mut state = test_state().await;
+    let alice = state.db.create_user("alice", "hash").await.unwrap();
+    let (_, channels) = state.db.create_server("Squad", alice.id).await.unwrap();
+    let voice_ch_id = channels.iter().find(|c| c.kind == "voice").unwrap().id;
+    let t_alice =
+        voicelight_server::auth::create_token(alice.id, "alice", &state.jwt_secret).unwrap();
+
+    // 1. Disabled when livekit config is None
+    let app_disabled = build_app(state.clone(), None);
+    let (status, res) = json_request(
+        &app_disabled,
+        Method::POST,
+        &format!("/api/channels/{voice_ch_id}/livekit-token"),
+        Some(&t_alice),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(res["enabled"], false);
+
+    // 2. Enabled returns valid signed LiveKit JWT
+    state.livekit = Some(LiveKitConfig {
+        url: "wss://example.livekit.cloud".to_string(),
+        api_key: "API_TEST_KEY".to_string(),
+        api_secret: "API_TEST_SECRET_LONG_ENOUGH".to_string(),
+    });
+    let app_enabled = build_app(state, None);
+    let (status, res) = json_request(
+        &app_enabled,
+        Method::POST,
+        &format!("/api/channels/{voice_ch_id}/livekit-token"),
+        Some(&t_alice),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(res["enabled"], true);
+    assert_eq!(res["url"], "wss://example.livekit.cloud");
+    let lk_jwt = res["token"].as_str().unwrap();
+
+    let decoded = jsonwebtoken::decode::<LiveKitClaims>(
+        lk_jwt,
+        &jsonwebtoken::DecodingKey::from_secret(b"API_TEST_SECRET_LONG_ENOUGH"),
+        &jsonwebtoken::Validation::default(),
+    )
+    .unwrap();
+    assert_eq!(decoded.claims.iss, "API_TEST_KEY");
+    assert_eq!(decoded.claims.sub, alice.id.to_string());
+    assert_eq!(decoded.claims.name, "alice");
+    assert!(decoded.claims.video.room_join);
+    assert_eq!(decoded.claims.video.room, format!("voicelight-ch-{voice_ch_id}"));
 }

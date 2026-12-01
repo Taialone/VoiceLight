@@ -8,10 +8,18 @@ use tokio::sync::{mpsc, RwLock};
 use crate::db::Db;
 
 #[derive(Clone)]
+pub struct LiveKitConfig {
+    pub url: String,
+    pub api_key: String,
+    pub api_secret: String,
+}
+
+#[derive(Clone)]
 pub struct AppState {
     pub db: Db,
     pub jwt_secret: String,
     pub hub: Arc<WsHub>,
+    pub livekit: Option<LiveKitConfig>,
 }
 
 #[derive(Debug, Clone, Serialize)]

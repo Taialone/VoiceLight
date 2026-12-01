@@ -5,7 +5,7 @@ use std::sync::Arc;
 use voicelight_server::{
     build_app,
     db::Db,
-    state::{AppState, WsHub},
+    state::{AppState, LiveKitConfig, WsHub},
 };
 
 #[tokio::main]
@@ -39,10 +39,27 @@ async fn main() {
             .expect("failed to initialize jwt_secret"),
     };
 
+    let livekit = match (
+        std::env::var("LIVEKIT_URL").ok().filter(|s| !s.trim().is_empty()),
+        std::env::var("LIVEKIT_API_KEY").ok().filter(|s| !s.trim().is_empty()),
+        std::env::var("LIVEKIT_API_SECRET").ok().filter(|s| !s.trim().is_empty()),
+    ) {
+        (Some(url), Some(api_key), Some(api_secret)) => {
+            println!("LiveKit SFU enabled: {}", url.trim());
+            Some(LiveKitConfig {
+                url: url.trim().to_string(),
+                api_key: api_key.trim().to_string(),
+                api_secret: api_secret.trim().to_string(),
+            })
+        }
+        _ => None,
+    };
+
     let state = AppState {
         db,
         jwt_secret,
         hub: Arc::new(WsHub::new()),
+        livekit,
     };
 
     let static_dir = PathBuf::from("client/ui");

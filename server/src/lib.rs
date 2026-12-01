@@ -29,6 +29,10 @@ pub fn build_app(state: AppState, static_dir: Option<PathBuf>) -> Router {
             get(routes::list_channels).post(routes::create_channel),
         )
         .route("/api/channels/{channel_id}/messages", get(routes::list_messages))
+        .route(
+            "/api/channels/{channel_id}/livekit-token",
+            post(routes::livekit_token),
+        )
         .route("/ws", get(ws::ws_handler))
         .layer(CorsLayer::permissive())
         .with_state(state);
