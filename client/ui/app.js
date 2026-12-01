@@ -11,6 +11,17 @@ const ICE_SERVERS = [
   { urls: "stun:stun1.l.google.com:19302" },
 ];
 
+const ICONS = {
+  hash: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>`,
+  speaker: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+  micOn: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`,
+  micOff: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`,
+  headsetOn: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>`,
+  headsetOff: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>`,
+  screen: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`,
+  stop: `<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>`,
+};
+
 const state = {
   serverUrl: DEFAULT_SERVER_URL,
   token: localStorage.getItem("vl_token") || "",
@@ -20,10 +31,17 @@ const state = {
   channels: [],
   activeTextChannelId: null,
   messages: [],
-  voiceStates: {}, // channelId -> VoiceParticipant[]
+  voiceStates: {},
   ws: null,
   wsReconnectTimer: null,
   stageExpanded: false,
+  // Audio Settings
+  inputDeviceId: localStorage.getItem("vl_input_device") || "",
+  outputDeviceId: localStorage.getItem("vl_output_device") || "",
+  inputVolume: parseFloat(localStorage.getItem("vl_input_vol") || "1.0"),
+  outputVolume: parseFloat(localStorage.getItem("vl_output_vol") || "1.0"),
+  noiseGateEnabled: localStorage.getItem("vl_noise_gate") !== "false",
+  gateThreshold: parseFloat(localStorage.getItem("vl_gate_threshold") || "0.006"),
   // Voice & WebRTC
   activeVoiceChannelId: null,
   muted: false,
@@ -31,9 +49,12 @@ const state = {
   localAudioStream: null,
   rawMicStream: null,
   audioCtx: null,
+  inputGainNode: null,
   noiseGateTimer: null,
   localScreenStream: null,
   nativeCaptureTimer: null,
+  testingMic: false,
+  testAudioEl: null,
   peers: new Map(), // peerUserId -> { pc, polite, makingOffer, ignoreOffer, username, screenSenders: [], audioEl }
 };
 
@@ -51,12 +72,23 @@ const passwordInput = $("password-input");
 
 let authMode = "login";
 
+function updateVoiceButtonsUI() {
+  $("btn-mute").innerHTML = state.muted ? ICONS.micOff : ICONS.micOn;
+  $("btn-mute").classList.toggle("muted", state.muted);
+  $("btn-deafen").innerHTML = state.deafened ? ICONS.headsetOff : ICONS.headsetOn;
+  $("btn-deafen").classList.toggle("muted", state.deafened);
+  $("btn-screen").innerHTML = state.localScreenStream ? ICONS.stop : ICONS.screen;
+  $("btn-screen").classList.toggle("active", Boolean(state.localScreenStream));
+}
+
+updateVoiceButtonsUI();
+
 function showToast(message, isError = false) {
   const el = document.createElement("div");
   el.className = "toast" + (isError ? " error" : "");
   el.textContent = message;
   $("toast-container").appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), 3400);
 }
 
 function setAuthMode(mode) {
@@ -113,6 +145,7 @@ authForm.onsubmit = async (e) => {
 
 function logout() {
   leaveVoice();
+  stopMicTest();
   if (state.wsReconnectTimer) clearTimeout(state.wsReconnectTimer);
   if (state.ws) {
     state.ws.onclose = null;
@@ -261,13 +294,13 @@ function renderChannels() {
     if (ch.kind === "text") {
       const btn = document.createElement("button");
       btn.className = "channel-item" + (ch.id === state.activeTextChannelId ? " active" : "");
-      btn.textContent = `# ${ch.name}`;
+      btn.innerHTML = `${ICONS.hash}<span>${escapeHtml(ch.name)}</span>`;
       btn.onclick = () => selectTextChannel(ch.id);
       textBox.appendChild(btn);
     } else {
       const btn = document.createElement("button");
       btn.className = "channel-item" + (ch.id === state.activeVoiceChannelId ? " active" : "");
-      btn.textContent = `🔊 ${ch.name}`;
+      btn.innerHTML = `${ICONS.speaker}<span>${escapeHtml(ch.name)}</span>`;
       btn.onclick = () => joinVoiceChannel(ch);
       voiceBox.appendChild(btn);
 
@@ -410,6 +443,167 @@ $("btn-add-voice").onclick = () =>
     await selectServer(state.activeServerId);
   });
 
+// ---------------- Audio Settings & Devices ----------------
+async function applyOutputSettingsToAudio(audioEl) {
+  if (!audioEl) return;
+  audioEl.volume = Math.max(0, Math.min(1, state.outputVolume));
+  audioEl.muted = state.deafened;
+  if (state.outputDeviceId && typeof audioEl.setSinkId === "function") {
+    try {
+      await audioEl.setSinkId(state.outputDeviceId);
+    } catch (err) {
+      console.warn("setSinkId failed:", err);
+    }
+  }
+}
+
+async function refreshAudioDevices() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const inSel = $("select-input-device");
+  const outSel = $("select-output-device");
+  inSel.innerHTML = "";
+  outSel.innerHTML = "";
+
+  const inputs = devices.filter((d) => d.kind === "audioinput");
+  const outputs = devices.filter((d) => d.kind === "audiooutput");
+
+  const defIn = document.createElement("option");
+  defIn.value = "";
+  defIn.textContent = "Mặc định hệ thống";
+  inSel.appendChild(defIn);
+
+  inputs.forEach((d, idx) => {
+    const opt = document.createElement("option");
+    opt.value = d.deviceId;
+    opt.textContent = d.label || `Microphone ${idx + 1}`;
+    inSel.appendChild(opt);
+  });
+  inSel.value = state.inputDeviceId;
+
+  const defOut = document.createElement("option");
+  defOut.value = "";
+  defOut.textContent = "Mặc định hệ thống";
+  outSel.appendChild(defOut);
+
+  outputs.forEach((d, idx) => {
+    const opt = document.createElement("option");
+    opt.value = d.deviceId;
+    opt.textContent = d.label || `Loa / Tai nghe ${idx + 1}`;
+    outSel.appendChild(opt);
+  });
+  outSel.value = state.outputDeviceId;
+}
+
+function syncSettingsUI() {
+  $("slider-input-vol").value = Math.round(state.inputVolume * 100);
+  $("val-input-vol").textContent = `${Math.round(state.inputVolume * 100)}%`;
+  $("slider-output-vol").value = Math.round(state.outputVolume * 100);
+  $("val-output-vol").textContent = `${Math.round(state.outputVolume * 100)}%`;
+  $("chk-noise-gate").checked = state.noiseGateEnabled;
+  const threshPct = Math.round(state.gateThreshold * 1000);
+  $("slider-gate-threshold").value = threshPct;
+  $("val-gate-threshold").textContent = `${(threshPct / 10).toFixed(1)}%`;
+  $("mic-meter-threshold").style.left = `${Math.min(100, threshPct * 2)}%`;
+}
+
+$("btn-settings").onclick = async () => {
+  syncSettingsUI();
+  $("settings-modal").classList.remove("hidden");
+  // Ensure mic is active so device labels & live meter work
+  if (!state.localAudioStream) {
+    await ensureLocalMic(true);
+  }
+  await refreshAudioDevices();
+};
+
+$("settings-close").onclick = () => {
+  stopMicTest();
+  $("settings-modal").classList.add("hidden");
+  if (state.activeVoiceChannelId === null) {
+    teardownMicPipeline();
+  }
+};
+
+$("select-input-device").onchange = async (e) => {
+  state.inputDeviceId = e.target.value;
+  localStorage.setItem("vl_input_device", state.inputDeviceId);
+  await reacquireMicAndReplaceTracks();
+};
+
+$("select-output-device").onchange = async (e) => {
+  state.outputDeviceId = e.target.value;
+  localStorage.setItem("vl_output_device", state.outputDeviceId);
+  for (const peer of state.peers.values()) {
+    await applyOutputSettingsToAudio(peer.audioEl);
+  }
+  if (state.testAudioEl) await applyOutputSettingsToAudio(state.testAudioEl);
+};
+
+$("slider-input-vol").oninput = (e) => {
+  state.inputVolume = parseInt(e.target.value, 10) / 100;
+  localStorage.setItem("vl_input_vol", String(state.inputVolume));
+  $("val-input-vol").textContent = `${e.target.value}%`;
+  if (state.inputGainNode && state.audioCtx) {
+    state.inputGainNode.gain.setTargetAtTime(state.inputVolume, state.audioCtx.currentTime, 0.015);
+  }
+};
+
+$("slider-output-vol").oninput = async (e) => {
+  state.outputVolume = parseInt(e.target.value, 10) / 100;
+  localStorage.setItem("vl_output_vol", String(state.outputVolume));
+  $("val-output-vol").textContent = `${e.target.value}%`;
+  for (const peer of state.peers.values()) {
+    if (peer.audioEl) peer.audioEl.volume = state.outputVolume;
+  }
+  if (state.testAudioEl) state.testAudioEl.volume = state.outputVolume;
+};
+
+$("chk-noise-gate").onchange = (e) => {
+  state.noiseGateEnabled = e.target.checked;
+  localStorage.setItem("vl_noise_gate", String(state.noiseGateEnabled));
+};
+
+$("slider-gate-threshold").oninput = (e) => {
+  const val = parseInt(e.target.value, 10);
+  state.gateThreshold = val / 1000;
+  localStorage.setItem("vl_gate_threshold", String(state.gateThreshold));
+  $("val-gate-threshold").textContent = `${(val / 10).toFixed(1)}%`;
+  $("mic-meter-threshold").style.left = `${Math.min(100, val * 2)}%`;
+};
+
+function stopMicTest() {
+  state.testingMic = false;
+  $("btn-test-mic").textContent = "Nghe thử Mic";
+  $("btn-test-mic").classList.remove("active");
+  if (state.testAudioEl) {
+    state.testAudioEl.pause();
+    state.testAudioEl.srcObject = null;
+    state.testAudioEl.remove();
+    state.testAudioEl = null;
+  }
+}
+
+$("btn-test-mic").onclick = async () => {
+  if (state.testingMic) {
+    stopMicTest();
+    return;
+  }
+  const stream = await ensureLocalMic(true);
+  if (!stream) return;
+  const audio = document.createElement("audio");
+  audio.autoplay = true;
+  audio.srcObject = stream;
+  await applyOutputSettingsToAudio(audio);
+  audio.muted = false;
+  $("remote-audio-bin").appendChild(audio);
+  audio.play().catch(() => {});
+  state.testAudioEl = audio;
+  state.testingMic = true;
+  $("btn-test-mic").textContent = "Dừng nghe thử";
+  $("btn-test-mic").classList.add("active");
+};
+
 // ---------------- Stage Expand / Theater Mode ----------------
 function setStageExpanded(expanded) {
   state.stageExpanded = expanded;
@@ -423,11 +617,36 @@ $("btn-stage-expand").onclick = () => setStageExpanded(!state.stageExpanded);
 $("btn-toggle-stage-full").onclick = () => setStageExpanded(!state.stageExpanded);
 
 // ---------------- Voice & WebRTC P2P Mesh ----------------
-function buildFilteredMicStream(rawStream) {
+function teardownMicPipeline() {
+  if (state.noiseGateTimer) {
+    clearInterval(state.noiseGateTimer);
+    state.noiseGateTimer = null;
+  }
+  if (state.audioCtx) {
+    state.audioCtx.close().catch(() => {});
+    state.audioCtx = null;
+  }
+  state.inputGainNode = null;
+  if (state.rawMicStream) {
+    state.rawMicStream.getTracks().forEach((t) => t.stop());
+    state.rawMicStream = null;
+  }
+  if (state.localAudioStream) {
+    state.localAudioStream.getTracks().forEach((t) => t.stop());
+    state.localAudioStream = null;
+  }
+  $("mic-meter-fill").style.width = "0%";
+}
+
+async function buildFilteredMicStream(rawStream) {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return rawStream;
 
   const ctx = new AudioCtx({ latencyHint: "interactive" });
+  if (ctx.state === "suspended") {
+    await ctx.resume().catch(() => {});
+  }
+
   const source = ctx.createMediaStreamSource(rawStream);
 
   // Cut low-frequency fan/desk hum below 85 Hz
@@ -443,18 +662,23 @@ function buildFilteredMicStream(rawStream) {
   compressor.attack.value = 0.005;
   compressor.release.value = 0.15;
 
+  // Input volume gain (0% - 200%)
+  const inputGain = ctx.createGain();
+  inputGain.gain.value = state.inputVolume;
+
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 512;
   const timeData = new Uint8Array(analyser.fftSize);
 
   const gateGain = ctx.createGain();
-  gateGain.gain.value = 0;
+  gateGain.gain.value = state.noiseGateEnabled ? 0 : 1;
 
   const dest = ctx.createMediaStreamDestination();
   source.connect(highpass);
   highpass.connect(compressor);
-  compressor.connect(analyser);
-  compressor.connect(gateGain);
+  compressor.connect(inputGain);
+  inputGain.connect(analyser);
+  inputGain.connect(gateGain);
   gateGain.connect(dest);
 
   let holdUntil = 0;
@@ -468,8 +692,18 @@ function buildFilteredMicStream(rawStream) {
     }
     const rms = Math.sqrt(sumSq / timeData.length);
     const now = performance.now();
-    if (rms > 0.015) {
-      holdUntil = now + 260; // 260ms hangover avoids chopping word endings
+
+    if (!$("settings-modal").classList.contains("hidden")) {
+      $("mic-meter-fill").style.width = `${Math.min(100, rms * 2000)}%`;
+    }
+
+    if (!state.noiseGateEnabled) {
+      gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.015);
+      return;
+    }
+
+    if (rms > state.gateThreshold) {
+      holdUntil = now + 320;
       gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.015);
     } else if (now > holdUntil) {
       gateGain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
@@ -477,24 +711,58 @@ function buildFilteredMicStream(rawStream) {
   }, 25);
 
   state.audioCtx = ctx;
+  state.inputGainNode = inputGain;
   state.noiseGateTimer = gateTimer;
   return dest.stream;
 }
 
-async function ensureLocalMic() {
+async function ensureLocalMic(silent = false) {
   if (state.localAudioStream) return state.localAudioStream;
   try {
+    const audioConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+    if (state.inputDeviceId) {
+      audioConstraints.deviceId = { exact: state.inputDeviceId };
+    }
     const raw = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: audioConstraints,
       video: false,
     });
     state.rawMicStream = raw;
-    state.localAudioStream = buildFilteredMicStream(raw);
+    state.localAudioStream = await buildFilteredMicStream(raw);
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
     return state.localAudioStream;
   } catch (err) {
-    showToast("Không tìm thấy mic — vào chế độ chỉ nghe", false);
+    if (!silent) {
+      showToast(`Không mở được Mic (${err.name || err.message}) — chế độ chỉ nghe`, true);
+    } else {
+      showToast(`Không mở được Mic: ${err.message}`, true);
+    }
     return null;
+  }
+}
+
+async function reacquireMicAndReplaceTracks() {
+  teardownMicPipeline();
+  const stream = await ensureLocalMic(false);
+  if (!stream) return;
+  const newTrack = stream.getAudioTracks()[0];
+  if (!newTrack) return;
+
+  for (const peer of state.peers.values()) {
+    const audioSender = peer.pc.getSenders().find((s) => s.track && s.track.kind === "audio");
+    if (audioSender) {
+      await audioSender.replaceTrack(newTrack).catch(() => {});
+    } else {
+      peer.pc.addTrack(newTrack, stream);
+    }
+  }
+  if (state.testingMic && state.testAudioEl) {
+    state.testAudioEl.srcObject = stream;
+    state.testAudioEl.play().catch(() => {});
   }
 }
 
@@ -503,7 +771,7 @@ async function joinVoiceChannel(channel) {
   if (state.activeVoiceChannelId !== null) {
     leaveVoice();
   }
-  await ensureLocalMic();
+  await ensureLocalMic(false);
   state.activeVoiceChannelId = channel.id;
   $("voice-bar").classList.remove("hidden");
   $("voice-channel-label").textContent = channel.name;
@@ -520,22 +788,8 @@ function leaveVoice() {
   state.activeVoiceChannelId = null;
 
   stopScreenShare(false);
-
-  if (state.noiseGateTimer) {
-    clearInterval(state.noiseGateTimer);
-    state.noiseGateTimer = null;
-  }
-  if (state.audioCtx) {
-    state.audioCtx.close().catch(() => {});
-    state.audioCtx = null;
-  }
-  if (state.rawMicStream) {
-    state.rawMicStream.getTracks().forEach((t) => t.stop());
-    state.rawMicStream = null;
-  }
-  if (state.localAudioStream) {
-    state.localAudioStream.getTracks().forEach((t) => t.stop());
-    state.localAudioStream = null;
+  if (!state.testingMic) {
+    teardownMicPipeline();
   }
 
   for (const peerId of Array.from(state.peers.keys())) {
@@ -557,15 +811,13 @@ $("btn-mute").onclick = () => {
   if (state.localAudioStream) {
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
   }
-  $("btn-mute").classList.toggle("muted", state.muted);
-  $("btn-mute").textContent = state.muted ? "Mở Mic" : "Mic";
+  updateVoiceButtonsUI();
   sendWs({ type: "voice_update", muted: state.muted });
 };
 
 $("btn-deafen").onclick = () => {
   state.deafened = !state.deafened;
-  $("btn-deafen").classList.toggle("muted", state.deafened);
-  $("btn-deafen").textContent = state.deafened ? "Mở Loa" : "Loa";
+  updateVoiceButtonsUI();
   for (const peer of state.peers.values()) {
     if (peer.audioEl) peer.audioEl.muted = state.deafened;
   }
@@ -670,8 +922,7 @@ async function startScreenShare() {
       });
     }
     state.localScreenStream = stream;
-    $("btn-screen").classList.add("active");
-    $("btn-screen").textContent = "Dừng";
+    updateVoiceButtonsUI();
     $("btn-stage-share").textContent = "Dừng Share";
 
     const [videoTrack] = stream.getVideoTracks();
@@ -690,7 +941,9 @@ async function startScreenShare() {
     }
     sendWs({ type: "voice_update", screen_sharing: true });
   } catch (err) {
-    showToast("Đã hủy hoặc không thể share màn hình", true);
+    if (err?.message !== "cancelled") {
+      showToast("Đã hủy hoặc không thể share màn hình", true);
+    }
   }
 }
 
@@ -710,8 +963,7 @@ function stopScreenShare(notifyServer) {
   state.localScreenStream.getTracks().forEach((t) => t.stop());
   state.localScreenStream = null;
   removeVideoTile("local");
-  $("btn-screen").classList.remove("active");
-  $("btn-screen").textContent = "Share";
+  updateVoiceButtonsUI();
   $("btn-stage-share").textContent = "Share màn hình";
   if (notifyServer && state.activeVoiceChannelId !== null) {
     sendWs({ type: "voice_update", screen_sharing: false });
@@ -752,12 +1004,20 @@ function createPeerConnection(peerId, peerUsername) {
     for (const track of state.localAudioStream.getTracks()) {
       pc.addTrack(track, state.localAudioStream);
     }
+  } else {
+    // Allow receiving remote audio even when joining listen-only without a mic
+    pc.addTransceiver("audio", { direction: "recvonly" });
   }
+
   if (state.localScreenStream) {
     for (const track of state.localScreenStream.getTracks()) {
       peer.screenSenders.push(pc.addTrack(track, state.localScreenStream));
     }
   }
+
+  pc.oniceconnectionstatechange = () => {
+    renderVoiceStage();
+  };
 
   pc.onicecandidate = ({ candidate }) => {
     if (candidate && state.activeVoiceChannelId !== null) {
@@ -789,7 +1049,7 @@ function createPeerConnection(peerId, peerUsername) {
     }
   };
 
-  pc.ontrack = ({ track, streams }) => {
+  pc.ontrack = async ({ track, streams }) => {
     const stream = streams[0] || new MediaStream([track]);
     if (track.kind === "video") {
       upsertVideoTile(`peer-${peerId}`, `${peer.username} đang share màn hình`, stream, false);
@@ -799,11 +1059,16 @@ function createPeerConnection(peerId, peerUsername) {
       if (!peer.audioEl) {
         const audio = document.createElement("audio");
         audio.autoplay = true;
-        audio.muted = state.deafened;
+        audio.playsInline = true;
         $("remote-audio-bin").appendChild(audio);
         peer.audioEl = audio;
       }
       peer.audioEl.srcObject = stream;
+      await applyOutputSettingsToAudio(peer.audioEl);
+      peer.audioEl.play().catch((err) => {
+        console.warn("Audio autoplay blocked:", err);
+        showToast("Trình duyệt chặn tự phát âm thanh — bấm vào màn hình để nghe", true);
+      });
     }
   };
 
@@ -936,10 +1201,12 @@ function renderVoiceStage() {
   for (const p of parts) {
     const chip = document.createElement("div");
     chip.className = "participant-chip";
+    const peer = state.peers.get(p.user_id);
+    const iceState = peer ? ` • ${peer.pc.iceConnectionState}` : "";
     const status = [p.muted ? "Tắt mic" : "Đang bật mic", p.screen_sharing ? "LIVE" : ""]
       .filter(Boolean)
       .join(" • ");
-    chip.textContent = `${p.username} (${status})`;
+    chip.textContent = `${p.username} (${status}${iceState})`;
     strip.appendChild(chip);
   }
 }

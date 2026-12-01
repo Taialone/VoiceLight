@@ -10,7 +10,7 @@
   <!-- Toast container -->
   <div id="toast-container" class="toast-container"></div>
 
-  <!-- Auth Overlay (no Server URL input) -->
+  <!-- Auth Overlay -->
   <div id="auth-overlay" class="auth-overlay">
     <div class="auth-card">
       <div class="auth-brand">
@@ -47,15 +47,22 @@
     <aside class="server-rail">
       <div id="server-list" class="server-list"></div>
       <div class="rail-divider"></div>
-      <button id="btn-create-server" class="rail-btn accent" title="Tạo máy chủ mới">+</button>
-      <button id="btn-join-server" class="rail-btn" title="Tham gia bằng mã mời">Join</button>
+      <button id="btn-create-server" class="rail-btn accent" title="Tạo máy chủ mới">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="btn-join-server" class="rail-btn" title="Tham gia bằng mã mời">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+      </button>
     </aside>
 
     <!-- Channel Sidebar -->
     <aside class="channel-sidebar">
       <header class="server-header">
         <span id="current-server-name" class="server-title">Chọn máy chủ</span>
-        <button id="btn-copy-invite" class="btn-icon hidden" title="Sao chép mã mời">Mã mời</button>
+        <button id="btn-copy-invite" class="btn-icon hidden" title="Sao chép mã mời">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+          <span>Mời</span>
+        </button>
       </header>
 
       <div class="channel-scroll">
@@ -86,10 +93,12 @@
           </div>
         </div>
         <div class="voice-bar-actions">
-          <button id="btn-mute" class="ctrl-btn" title="Bật/Tắt Mic">Mic</button>
-          <button id="btn-deafen" class="ctrl-btn" title="Tắt/Bật Loa">Loa</button>
-          <button id="btn-screen" class="ctrl-btn" title="Share màn hình">Share</button>
-          <button id="btn-leave-voice" class="ctrl-btn danger" title="Rời phòng">Rời</button>
+          <button id="btn-mute" class="ctrl-btn" title="Bật/Tắt Mic"></button>
+          <button id="btn-deafen" class="ctrl-btn" title="Tắt/Bật Loa"></button>
+          <button id="btn-screen" class="ctrl-btn" title="Share màn hình"></button>
+          <button id="btn-leave-voice" class="ctrl-btn danger" title="Rời phòng">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+          </button>
         </div>
       </div>
 
@@ -99,7 +108,14 @@
           <div id="user-avatar" class="avatar-sm">U</div>
           <span id="current-username" class="username-label">-</span>
         </div>
-        <button id="btn-logout" class="btn-icon" title="Đăng xuất">Thoát</button>
+        <div class="user-footer-actions">
+          <button id="btn-settings" class="icon-btn" title="Cài đặt Âm thanh (Mic / Loa)">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button id="btn-logout" class="icon-btn danger-soft" title="Đăng xuất">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
       </footer>
     </aside>
 
@@ -134,16 +150,19 @@
         </div>
         <form id="chat-form" class="chat-form">
           <input id="chat-input" type="text" placeholder="Nhắn tin vào #kênh..." maxlength="2000" disabled />
-          <button id="chat-send-btn" class="btn-primary" type="submit" disabled>Gửi</button>
+          <button id="chat-send-btn" class="btn-primary btn-send" type="submit" disabled>
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            <span>Gửi</span>
+          </button>
         </form>
       </section>
     </main>
   </div>
 
-  <!-- Hidden container for remote peer audio elements -->
-  <div id="remote-audio-bin" class="hidden"></div>
+  <!-- Visually-hidden container for remote peer audio elements (not display:none so WebView2 never throttles playback) -->
+  <div id="remote-audio-bin" class="sr-only"></div>
 
-  <!-- Lightweight Modal -->
+  <!-- Lightweight Input Modal -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div class="modal-card">
       <h3 id="modal-title">Modal</h3>
@@ -157,7 +176,7 @@
     </div>
   </div>
 
-  <!-- Screen / App Picker Modal (for native Rust capture) -->
+  <!-- Screen / App Picker Modal -->
   <div id="capture-modal" class="modal-backdrop hidden">
     <div class="modal-card capture-modal-card">
       <div class="capture-modal-head">
@@ -165,6 +184,74 @@
         <button id="capture-cancel" class="btn-icon" type="button">Đóng</button>
       </div>
       <div id="capture-sources-list" class="capture-sources-list"></div>
+    </div>
+  </div>
+
+  <!-- Audio Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card settings-modal-card">
+      <div class="capture-modal-head">
+        <h3>Cài đặt Âm thanh (Voice)</h3>
+        <button id="settings-close" class="btn-icon" type="button">Đóng</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="setting-row">
+          <label for="select-input-device">Thiết bị đầu vào (Mic)</label>
+          <select id="select-input-device" class="select-input"></select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-row">
+            <label for="slider-input-vol">Âm lượng Mic (Input Volume)</label>
+            <span id="val-input-vol" class="setting-val">100%</span>
+          </div>
+          <input id="slider-input-vol" type="range" min="0" max="200" value="100" />
+        </div>
+
+        <div class="setting-row">
+          <label for="select-output-device">Thiết bị đầu ra (Loa / Tai nghe)</label>
+          <select id="select-output-device" class="select-input"></select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-row">
+            <label for="slider-output-vol">Âm lượng Loa (Output Volume)</label>
+            <span id="val-output-vol" class="setting-val">100%</span>
+          </div>
+          <input id="slider-output-vol" type="range" min="0" max="100" value="100" />
+        </div>
+
+        <div class="setting-divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-label-row">
+            <label class="checkbox-label">
+              <input id="chk-noise-gate" type="checkbox" checked />
+              <span>Bật Noise Gate (lọc tiếng ồn khi im lặng)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-row">
+            <label for="slider-gate-threshold">Độ nhạy Mic (ngưỡng cắt ồn)</label>
+            <span id="val-gate-threshold" class="setting-val">0.6%</span>
+          </div>
+          <input id="slider-gate-threshold" type="range" min="1" max="50" value="6" />
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-row">
+            <span>Mức tín hiệu Mic trực tiếp</span>
+            <button id="btn-test-mic" class="btn-icon accent-soft" type="button">Nghe thử Mic</button>
+          </div>
+          <div class="mic-meter-track">
+            <div id="mic-meter-fill" class="mic-meter-fill"></div>
+            <div id="mic-meter-threshold" class="mic-meter-threshold"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
