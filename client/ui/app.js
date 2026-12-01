@@ -9,6 +9,21 @@ const DEFAULT_SERVER_URL =
 const ICE_SERVERS = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
+  {
+    urls: "turn:openrelay.metered.ca:80",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443?transport=tcp",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
 ];
 
 const ICONS = {
@@ -53,6 +68,7 @@ const state = {
   noiseGateTimer: null,
   localScreenStream: null,
   nativeCaptureTimer: null,
+  nativeCaptureCanvas: null,
   testingMic: false,
   testAudioEl: null,
   peers: new Map(), // peerUserId -> { pc, polite, makingOffer, ignoreOffer, username, screenSenders: [], audioEl }
@@ -885,7 +901,12 @@ async function startNativeScreenStream() {
   const canvas = document.createElement("canvas");
   canvas.width = 1920;
   canvas.height = 1080;
+  $("remote-audio-bin").appendChild(canvas);
+  state.nativeCaptureCanvas = canvas;
   const ctx = canvas.getContext("2d");
+
+  const stream = canvas.captureStream(30);
+  const [videoTrack] = stream.getVideoTracks();
 
   let busy = false;
   state.nativeCaptureTimer = setInterval(async () => {
@@ -901,13 +922,14 @@ async function startNativeScreenStream() {
         }
         ctx.drawImage(bmp, 0, 0);
         bmp.close();
+        videoTrack?.requestFrame?.();
       }
     } catch {} finally {
       busy = false;
     }
   }, 33);
 
-  return canvas.captureStream(30);
+  return stream;
 }
 
 async function startScreenShare() {
@@ -952,6 +974,10 @@ function stopScreenShare(notifyServer) {
     clearInterval(state.nativeCaptureTimer);
     state.nativeCaptureTimer = null;
     window.__TAURI__?.core?.invoke("stop_native_capture").catch(() => {});
+  }
+  if (state.nativeCaptureCanvas) {
+    state.nativeCaptureCanvas.remove();
+    state.nativeCaptureCanvas = null;
   }
   if (!state.localScreenStream) return;
   for (const peer of state.peers.values()) {
@@ -1050,12 +1076,13 @@ function createPeerConnection(peerId, peerUsername) {
   };
 
   pc.ontrack = async ({ track, streams }) => {
-    const stream = streams[0] || new MediaStream([track]);
     if (track.kind === "video") {
-      upsertVideoTile(`peer-${peerId}`, `${peer.username} đang share màn hình`, stream, false);
+      const videoStream = new MediaStream([track]);
+      upsertVideoTile(`peer-${peerId}`, `${peer.username} đang share màn hình`, videoStream, true);
       setStageExpanded(true);
       track.onended = () => removeVideoTile(`peer-${peerId}`);
     } else if (track.kind === "audio") {
+      const stream = streams[0] || new MediaStream([track]);
       if (!peer.audioEl) {
         const audio = document.createElement("audio");
         audio.autoplay = true;
@@ -1180,7 +1207,10 @@ function upsertVideoTile(tileId, label, stream, muted) {
     tile.appendChild(tag);
     $("video-grid").appendChild(tile);
   }
-  tile.querySelector("video").srcObject = stream;
+  const video = tile.querySelector("video");
+  video.muted = true;
+  video.srcObject = stream;
+  video.play().catch(() => {});
   tile.querySelector(".video-label").textContent = label;
 }
 
