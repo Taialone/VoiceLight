@@ -346,3 +346,56 @@ pub async fn livekit_token(
         "room": room
     })))
 }
+
+pub async fn delete_server(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(server_id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    let deleted = state
+        .db
+        .delete_server(server_id, auth.user_id)
+        .await
+        .map_err(internal_err)?;
+    if !deleted {
+        return Err(forbidden("Only the server owner can delete this server"));
+    }
+    Ok(Json(json!({ "deleted": true })))
+}
+
+pub async fn delete_message(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(message_id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Some((channel_id, msg_user_id, server_id, owner_id)) = state
+        .db
+        .get_message_with_server(message_id)
+        .await
+        .map_err(internal_err)?
+    else {
+        return Err(not_found("Message not found"));
+    };
+
+    if msg_user_id != auth.user_id && owner_id != auth.user_id {
+        return Err(forbidden("You cannot delete this message"));
+    }
+
+    state
+        .db
+        .delete_message(message_id)
+        .await
+        .map_err(internal_err)?;
+
+    if let Ok(members) = state.db.list_server_member_ids(server_id).await {
+        let payload = json!({
+            "type": "chat_message_deleted",
+            "channel_id": channel_id,
+            "message_id": message_id,
+        })
+        .to_string();
+        state.hub.broadcast_to_users(&members, &payload).await;
+    }
+
+    Ok(Json(json!({ "deleted": true })))
+}

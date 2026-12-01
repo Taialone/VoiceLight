@@ -556,4 +556,50 @@ impl Db {
         msgs.reverse();
         Ok(msgs)
     }
+
+    pub async fn delete_server(&self, server_id: i64, owner_id: i64) -> Result<bool, sqlx::Error> {
+        let affected: u64 = on_pool!(
+            self,
+            pool => sqlx::query("DELETE FROM servers WHERE id = $1 AND owner_id = $2")
+                .bind(server_id)
+                .bind(owner_id)
+                .execute(pool)
+                .await?
+                .rows_affected()
+        );
+        Ok(affected > 0)
+    }
+
+    pub async fn get_message_with_server(
+        &self,
+        message_id: i64,
+    ) -> Result<Option<(i64, i64, i64, i64)>, sqlx::Error> {
+        let res = on_pool!(
+            self,
+            pool => sqlx::query(
+                "SELECT m.channel_id, m.user_id, c.server_id, s.owner_id
+                 FROM messages m
+                 INNER JOIN channels c ON c.id = m.channel_id
+                 INNER JOIN servers s ON s.id = c.server_id
+                 WHERE m.id = $1"
+            )
+            .bind(message_id)
+            .fetch_optional(pool)
+            .await?
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        );
+        Ok(res)
+    }
+
+    pub async fn delete_message(&self, message_id: i64) -> Result<bool, sqlx::Error> {
+        let affected: u64 = on_pool!(
+            self,
+            pool => sqlx::query("DELETE FROM messages WHERE id = $1")
+                .bind(message_id)
+                .execute(pool)
+                .await?
+                .rows_affected()
+        );
+        Ok(affected > 0)
+    }
 }

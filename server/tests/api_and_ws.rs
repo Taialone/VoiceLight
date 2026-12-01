@@ -360,3 +360,73 @@ async fn livekit_token_generation() {
     assert!(decoded.claims.video.room_join);
     assert_eq!(decoded.claims.video.room, format!("voicelight-ch-{voice_ch_id}"));
 }
+
+#[tokio::test]
+async fn delete_server_and_message_permissions() {
+    let state = test_state().await;
+    let alice = state.db.create_user("alice", "hash1").await.unwrap();
+    let bob = state.db.create_user("bob", "hash2").await.unwrap();
+    let (srv, channels) = state.db.create_server("Squad", alice.id).await.unwrap();
+    state.db.join_server_by_invite(&srv.invite_code, bob.id).await.unwrap();
+    let text_ch_id = channels.iter().find(|c| c.kind == "text").unwrap().id;
+
+    let msg_alice = state
+        .db
+        .create_message(text_ch_id, alice.id, "alice", "hi")
+        .await
+        .unwrap();
+    let msg_bob = state
+        .db
+        .create_message(text_ch_id, bob.id, "bob", "hey")
+        .await
+        .unwrap();
+
+    let t_alice =
+        voicelight_server::auth::create_token(alice.id, "alice", &state.jwt_secret).unwrap();
+    let t_bob = voicelight_server::auth::create_token(bob.id, "bob", &state.jwt_secret).unwrap();
+    let app = build_app(state, None);
+
+    // Bob cannot delete Alice's message
+    let (status, _) = json_request(
+        &app,
+        Method::DELETE,
+        &format!("/api/messages/{}", msg_alice.id),
+        Some(&t_bob),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Bob can delete his own message
+    let (status, _) = json_request(
+        &app,
+        Method::DELETE,
+        &format!("/api/messages/{}", msg_bob.id),
+        Some(&t_bob),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Bob cannot delete Alice's server
+    let (status, _) = json_request(
+        &app,
+        Method::DELETE,
+        &format!("/api/servers/{}", srv.id),
+        Some(&t_bob),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Alice (owner) can delete her server
+    let (status, _) = json_request(
+        &app,
+        Method::DELETE,
+        &format!("/api/servers/{}", srv.id),
+        Some(&t_alice),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}

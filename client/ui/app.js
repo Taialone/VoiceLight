@@ -35,6 +35,7 @@ const ICONS = {
   headsetOff: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>`,
   screen: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`,
   stop: `<svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>`,
+  trash: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
 };
 
 const state = {
@@ -53,7 +54,7 @@ const state = {
   // Audio Settings
   inputDeviceId: localStorage.getItem("vl_input_device") || "",
   outputDeviceId: localStorage.getItem("vl_output_device") || "",
-  inputVolume: parseFloat(localStorage.getItem("vl_input_vol") || "1.0"),
+  inputVolume: parseFloat(localStorage.getItem("vl_input_vol") || "1.3"),
   outputVolume: parseFloat(localStorage.getItem("vl_output_vol") || "1.0"),
   noiseGateEnabled: localStorage.getItem("vl_noise_gate") === "true",
   gateThreshold: parseFloat(localStorage.getItem("vl_gate_threshold") || "0.006"),
@@ -142,6 +143,36 @@ function showToast(message, isError = false) {
   setTimeout(() => el.remove(), 3400);
 }
 
+function playSound(kind) {
+  if (state.deafened) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    if (!state.remoteAudioCtx) {
+      state.remoteAudioCtx = new AudioCtx({ latencyHint: "interactive" });
+    }
+    const ctx = state.remoteAudioCtx;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    const notes = kind === "join" ? [523.25, 659.25] : [587.33, 440.0];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const t = now + idx * 0.085;
+      const vol = Math.max(0.02, 0.12 * state.outputVolume);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    });
+  } catch {}
+}
+
 function setAuthMode(mode) {
   authMode = mode;
   tabLogin.classList.toggle("active", mode === "login");
@@ -211,6 +242,7 @@ function logout() {
   state.activeTextChannelId = null;
   state.messages = [];
   localStorage.removeItem("vl_token");
+  $("boot-splash").classList.add("hidden");
   appEl.classList.add("hidden");
   authOverlay.classList.remove("hidden");
 }
@@ -218,6 +250,7 @@ function logout() {
 $("btn-logout").onclick = logout;
 
 async function enterWorkspace() {
+  $("boot-splash").classList.add("hidden");
   authOverlay.classList.add("hidden");
   appEl.classList.remove("hidden");
   $("current-username").textContent = state.user.username;
@@ -256,11 +289,26 @@ function connectWs() {
         state.messages.push(msg.message);
         renderMessages();
       }
+    } else if (msg.type === "chat_message_deleted") {
+      if (msg.channel_id === state.activeTextChannelId) {
+        state.messages = state.messages.filter((m) => m.id !== msg.message_id);
+        renderMessages();
+      }
     } else if (msg.type === "voice_state") {
-      state.voiceStates[msg.channel_id] = msg.participants || [];
+      const prevParts = state.voiceStates[msg.channel_id] || [];
+      const nextParts = msg.participants || [];
+      if (msg.channel_id === state.activeVoiceChannelId && state.user) {
+        const prevIds = new Set(prevParts.map((p) => p.user_id));
+        const nextIds = new Set(nextParts.map((p) => p.user_id));
+        const someoneJoined = nextParts.some((p) => p.user_id !== state.user.id && !prevIds.has(p.user_id));
+        const someoneLeft = prevParts.some((p) => p.user_id !== state.user.id && !nextIds.has(p.user_id));
+        if (someoneJoined) playSound("join");
+        else if (someoneLeft) playSound("leave");
+      }
+      state.voiceStates[msg.channel_id] = nextParts;
       renderChannels();
       if (msg.channel_id === state.activeVoiceChannelId) {
-        await syncVoicePeers(msg.participants || []);
+        await syncVoicePeers(nextParts);
         renderVoiceStage();
       }
     } else if (msg.type === "voice_joined") {
@@ -314,6 +362,7 @@ async function selectServer(serverId) {
   const srv = state.servers.find((s) => s.id === serverId);
   $("current-server-name").textContent = srv ? srv.name : "Máy chủ";
   $("btn-copy-invite").classList.toggle("hidden", !srv);
+  $("btn-delete-server").classList.toggle("hidden", !(srv && state.user && srv.owner_id === state.user.id));
   $("btn-add-text").classList.toggle("hidden", !srv);
   $("btn-add-voice").classList.toggle("hidden", !srv);
 
@@ -360,11 +409,17 @@ function renderChannels() {
         const list = document.createElement("div");
         list.className = "voice-members";
         for (const p of parts) {
+          const item = document.createElement("div");
+          item.className = "voice-member-item";
           const row = document.createElement("div");
           row.className = "voice-member-row";
           const badges = [p.muted ? "Tắt mic" : "", p.screen_sharing ? "LIVE" : ""].filter(Boolean).join(" • ");
           row.innerHTML = `<span>${escapeHtml(p.username)}</span><span class="voice-badges ${p.screen_sharing ? "live" : ""}">${badges}</span>`;
-          list.appendChild(row);
+          item.appendChild(row);
+          if (state.user && p.user_id !== state.user.id && ch.id === state.activeVoiceChannelId) {
+            item.appendChild(createPeerVolumeControl(p.user_id, p.username));
+          }
+          list.appendChild(item);
         }
         voiceBox.appendChild(list);
       }
@@ -397,6 +452,8 @@ function renderMessages() {
     return;
   }
   list.innerHTML = "";
+  const srv = state.servers.find((s) => s.id === state.activeServerId);
+  const isOwner = Boolean(srv && state.user && srv.owner_id === state.user.id);
   for (const m of state.messages) {
     const row = document.createElement("div");
     row.className = "msg-row";
@@ -412,6 +469,21 @@ function renderMessages() {
         <div class="msg-body">${escapeHtml(m.content)}</div>
       </div>
     `;
+    if (state.user && (m.user_id === state.user.id || isOwner)) {
+      const delBtn = document.createElement("button");
+      delBtn.className = "icon-btn danger-soft msg-delete-btn";
+      delBtn.type = "button";
+      delBtn.title = "Xóa tin nhắn";
+      delBtn.innerHTML = ICONS.trash;
+      delBtn.onclick = async () => {
+        try {
+          await api(`/api/messages/${m.id}`, { method: "DELETE" });
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      };
+      row.appendChild(delBtn);
+    }
     list.appendChild(row);
   }
   list.scrollTop = list.scrollHeight;
@@ -473,6 +545,22 @@ $("btn-copy-invite").onclick = async () => {
     showToast(`Đã sao chép mã mời: ${srv.invite_code}`);
   } catch {
     prompt("Mã mời (gửi cho bạn bè):", srv.invite_code);
+  }
+};
+
+$("btn-delete-server").onclick = async () => {
+  const srv = state.servers.find((s) => s.id === state.activeServerId);
+  if (!srv) return;
+  if (!confirm(`Bạn có chắc muốn xóa máy chủ "${srv.name}"? Toàn bộ kênh và tin nhắn sẽ bị xóa vĩnh viễn.`)) {
+    return;
+  }
+  try {
+    await api(`/api/servers/${srv.id}`, { method: "DELETE" });
+    showToast(`Đã xóa máy chủ "${srv.name}"`);
+    state.activeServerId = null;
+    await loadServers();
+  } catch (err) {
+    showToast(err.message, true);
   }
 };
 
@@ -882,7 +970,7 @@ async function reacquireMicAndReplaceTracks() {
 async function connectLiveKitRoom(lkUrl, lkToken) {
   const { Room, RoomEvent, Track } = window.LivekitClient;
   const room = new Room({
-    adaptiveStream: true,
+    adaptiveStream: false,
     dynacast: true,
     audioCaptureDefaults: {
       deviceId: state.inputDeviceId || undefined,
@@ -893,35 +981,35 @@ async function connectLiveKitRoom(lkUrl, lkToken) {
   });
 
   room.on(RoomEvent.TrackSubscribed, async (track, publication, participant) => {
-    const peerId = parseInt(participant.identity, 10) || participant.identity;
-    const peerName = participant.name || `User ${peerId}`;
+    const peerKey = String(participant.identity);
+    const peerName = participant.name || `User ${peerKey}`;
     if (track.kind === Track.Kind.Video) {
       const stream = new MediaStream([track.mediaStreamTrack]);
-      upsertVideoTile(`peer-${peerId}`, `${peerName} đang share màn hình`, stream, true);
+      upsertVideoTile(`peer-${peerKey}`, `${peerName} đang share màn hình`, stream, true);
       setStageExpanded(true);
     } else if (track.kind === Track.Kind.Audio) {
-      let peer = state.lkPeers.get(peerId);
+      let peer = state.lkPeers.get(peerKey);
       if (!peer) {
         peer = { audioEl: null, rawAudioEl: null, sourceNode: null, gainNode: null };
-        state.lkPeers.set(peerId, peer);
+        state.lkPeers.set(peerKey, peer);
       }
-      await setupPeerAudio(peerId, peer, new MediaStream([track.mediaStreamTrack]));
+      await setupPeerAudio(peerKey, peer, new MediaStream([track.mediaStreamTrack]));
     }
   });
 
   room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
-    const peerId = parseInt(participant.identity, 10) || participant.identity;
+    const peerKey = String(participant.identity);
     if (track.kind === Track.Kind.Video) {
-      removeVideoTile(`peer-${peerId}`);
+      removeVideoTile(`peer-${peerKey}`);
     } else if (track.kind === Track.Kind.Audio) {
-      const peer = state.lkPeers.get(peerId);
+      const peer = state.lkPeers.get(peerKey);
       if (peer) {
         if (peer.sourceNode) {
           try { peer.sourceNode.disconnect(); } catch {}
         }
         if (peer.rawAudioEl) peer.rawAudioEl.remove();
         if (peer.audioEl) peer.audioEl.remove();
-        state.lkPeers.delete(peerId);
+        state.lkPeers.delete(peerKey);
       }
     }
   });
@@ -957,6 +1045,17 @@ async function connectLiveKitRoom(lkUrl, lkToken) {
 
   await room.connect(lkUrl, lkToken);
   state.lkRoom = room;
+  playSound("join");
+  if (state.noiseGateEnabled || Math.abs(state.inputVolume - 1.0) >= 0.01) {
+    const filtered = await ensureLocalMic(false);
+    const micTrack = filtered?.getAudioTracks()[0];
+    if (micTrack) {
+      await room.localParticipant
+        .publishTrack(micTrack, { source: Track.Source.Microphone, dtx: true, red: true })
+        .catch((err) => showToast(`Không mở được Mic (${err.message})`, true));
+      return;
+    }
+  }
   await room.localParticipant.setMicrophoneEnabled(!state.muted).catch((err) => {
     showToast(`Không mở được Mic (${err.message}) — chế độ chỉ nghe`, true);
   });
@@ -996,6 +1095,7 @@ async function joinVoiceChannel(channel) {
 
   state.useLiveKit = false;
   await ensureLocalMic(false);
+  playSound("join");
   sendWs({ type: "voice_join", channel_id: channel.id });
 }
 
@@ -1183,14 +1283,27 @@ async function startScreenShare() {
       if (state.nativeCaptureEnabled && window.__TAURI__?.core?.invoke) {
         const stream = await startNativeScreenStream();
         const [videoTrack] = stream.getVideoTracks();
+        if (videoTrack) videoTrack.contentHint = "detail";
         state.lkLocalScreenPub = await state.lkRoom.localParticipant.publishTrack(videoTrack, {
           source: Track.Source.ScreenShare,
+          simulcast: false,
+          screenShareEncoding: { maxBitrate: 4_500_000, maxFramerate: 30 },
         });
       } else {
-        await state.lkRoom.localParticipant.setScreenShareEnabled(true, {
-          audio: true,
-          resolution: VideoPresets.h1080.resolution,
-        });
+        const pub = await state.lkRoom.localParticipant.setScreenShareEnabled(
+          true,
+          {
+            audio: true,
+            resolution: VideoPresets.h1080.resolution,
+          },
+          {
+            simulcast: false,
+            screenShareEncoding: { maxBitrate: 4_500_000, maxFramerate: 30 },
+          }
+        );
+        if (pub?.track?.mediaStreamTrack) {
+          pub.track.mediaStreamTrack.contentHint = "detail";
+        }
       }
       return;
     }
@@ -1289,13 +1402,38 @@ function getPeerVolume(userId) {
 }
 
 function setPeerVolume(userId, vol) {
+  const key = String(userId);
   const clamped = Math.max(0, Math.min(2, vol));
-  state.peerVolumes[String(userId)] = clamped;
+  state.peerVolumes[key] = clamped;
   localStorage.setItem("vl_peer_vols", JSON.stringify(state.peerVolumes));
-  const peer = state.peers.get(userId) || state.lkPeers.get(userId);
+  const peer = state.peers.get(userId) || state.peers.get(key) || state.lkPeers.get(key);
   if (peer?.gainNode && state.remoteAudioCtx) {
     peer.gainNode.gain.setTargetAtTime(clamped, state.remoteAudioCtx.currentTime, 0.015);
   }
+}
+
+function createPeerVolumeControl(userId, username) {
+  const wrap = document.createElement("span");
+  wrap.className = "peer-vol-wrap";
+  const volPct = Math.round(getPeerVolume(userId) * 100);
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = "200";
+  slider.value = String(volPct);
+  slider.className = "peer-vol-slider";
+  slider.title = `Âm lượng của ${username}`;
+  const valSpan = document.createElement("span");
+  valSpan.className = "peer-vol-val";
+  valSpan.textContent = `${volPct}%`;
+  slider.oninput = (e) => {
+    const pct = parseInt(e.target.value, 10);
+    valSpan.textContent = `${pct}%`;
+    setPeerVolume(userId, pct / 100);
+  };
+  wrap.appendChild(slider);
+  wrap.appendChild(valSpan);
+  return wrap;
 }
 
 async function setupPeerAudio(peerId, peer, stream) {
@@ -1592,27 +1730,7 @@ function renderVoiceStage() {
     chip.appendChild(label);
 
     if (p.user_id !== state.user.id) {
-      const wrap = document.createElement("span");
-      wrap.className = "peer-vol-wrap";
-      const volPct = Math.round(getPeerVolume(p.user_id) * 100);
-      const slider = document.createElement("input");
-      slider.type = "range";
-      slider.min = "0";
-      slider.max = "200";
-      slider.value = String(volPct);
-      slider.className = "peer-vol-slider";
-      slider.title = `Âm lượng của ${p.username}`;
-      const valSpan = document.createElement("span");
-      valSpan.className = "peer-vol-val";
-      valSpan.textContent = `${volPct}%`;
-      slider.oninput = (e) => {
-        const pct = parseInt(e.target.value, 10);
-        valSpan.textContent = `${pct}%`;
-        setPeerVolume(p.user_id, pct / 100);
-      };
-      wrap.appendChild(slider);
-      wrap.appendChild(valSpan);
-      chip.appendChild(wrap);
+      chip.appendChild(createPeerVolumeControl(p.user_id, p.username));
     }
 
     strip.appendChild(chip);
@@ -1627,9 +1745,13 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-// Boot: try resuming saved session
+// Boot: try resuming saved session without flashing login form
 (async function init() {
-  if (!state.token) return;
+  if (!state.token) {
+    $("boot-splash").classList.add("hidden");
+    authOverlay.classList.remove("hidden");
+    return;
+  }
   try {
     const data = await api("/api/auth/me");
     state.user = data.user;

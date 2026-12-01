@@ -5,7 +5,7 @@ pub mod state;
 pub mod ws;
 
 use axum::{
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use std::path::PathBuf;
@@ -24,11 +24,13 @@ pub fn build_app(state: AppState, static_dir: Option<PathBuf>) -> Router {
             get(routes::list_servers).post(routes::create_server),
         )
         .route("/api/servers/join", post(routes::join_server))
+        .route("/api/servers/{server_id}", delete(routes::delete_server))
         .route(
             "/api/servers/{server_id}/channels",
             get(routes::list_channels).post(routes::create_channel),
         )
         .route("/api/channels/{channel_id}/messages", get(routes::list_messages))
+        .route("/api/messages/{message_id}", delete(routes::delete_message))
         .route(
             "/api/channels/{channel_id}/livekit-token",
             post(routes::livekit_token),

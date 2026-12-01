@@ -841,5 +841,43 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
 
+.boot-splash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.boot-splash-text {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.server-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.msg-row {
+  position: relative;
+}
+.msg-delete-btn {
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.12s;
+  flex-shrink: 0;
+}
+.msg-row:hover .msg-delete-btn {
+  opacity: 1;
+}
+
+.voice-member-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 4px;
+}
+
 .update-actions { display: flex; align-items: center; gap: 6px; }
 .update-status-text { font-size: 11px; color: var(--text-muted); min-height: 14px; }
