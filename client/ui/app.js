@@ -55,7 +55,7 @@ const state = {
   outputDeviceId: localStorage.getItem("vl_output_device") || "",
   inputVolume: parseFloat(localStorage.getItem("vl_input_vol") || "1.0"),
   outputVolume: parseFloat(localStorage.getItem("vl_output_vol") || "1.0"),
-  noiseGateEnabled: localStorage.getItem("vl_noise_gate") !== "false",
+  noiseGateEnabled: localStorage.getItem("vl_noise_gate") === "true",
   gateThreshold: parseFloat(localStorage.getItem("vl_gate_threshold") || "0.006"),
   // Voice & WebRTC
   activeVoiceChannelId: null,
@@ -98,6 +98,25 @@ function updateVoiceButtonsUI() {
 }
 
 updateVoiceButtonsUI();
+
+function unlockAudioPlayback() {
+  if (state.audioCtx && state.audioCtx.state === "suspended") {
+    state.audioCtx.resume().catch(() => {});
+  }
+  for (const peer of state.peers.values()) {
+    if (peer.audioEl && peer.audioEl.paused && peer.audioEl.srcObject) {
+      peer.audioEl.play().catch(() => {});
+    }
+  }
+  for (const v of document.querySelectorAll("#video-grid video")) {
+    if (v.paused && v.srcObject) {
+      v.play().catch(() => {});
+    }
+  }
+}
+
+document.addEventListener("pointerdown", unlockAudioPlayback, { passive: true });
+document.addEventListener("keydown", unlockAudioPlayback, { passive: true });
 
 function showToast(message, isError = false) {
   const el = document.createElement("div");
@@ -654,7 +673,10 @@ function teardownMicPipeline() {
   $("mic-meter-fill").style.width = "0%";
 }
 
-async function buildFilteredMicStream(rawStream) {
+async function buildFilteredMicStream(rawStream, forceGraph = false) {
+  if (!forceGraph && !state.noiseGateEnabled && Math.abs(state.inputVolume - 1.0) < 0.01) {
+    return rawStream;
+  }
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return rawStream;
 
@@ -748,7 +770,8 @@ async function ensureLocalMic(silent = false) {
       video: false,
     });
     state.rawMicStream = raw;
-    state.localAudioStream = await buildFilteredMicStream(raw);
+    const settingsOpen = !$("settings-modal").classList.contains("hidden");
+    state.localAudioStream = await buildFilteredMicStream(raw, settingsOpen);
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
     return state.localAudioStream;
   } catch (err) {
@@ -901,7 +924,9 @@ async function startNativeScreenStream() {
   const canvas = document.createElement("canvas");
   canvas.width = 1920;
   canvas.height = 1080;
-  $("remote-audio-bin").appendChild(canvas);
+  canvas.style.cssText =
+    "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0.01;pointer-events:none;";
+  document.body.appendChild(canvas);
   state.nativeCaptureCanvas = canvas;
   const ctx = canvas.getContext("2d");
 
@@ -1021,6 +1046,7 @@ function createPeerConnection(peerId, peerUsername) {
     polite: state.user.id < peerId,
     makingOffer: false,
     ignoreOffer: false,
+    pendingCandidates: [],
     screenSenders: [],
     audioEl: null,
   };
@@ -1042,6 +1068,9 @@ function createPeerConnection(peerId, peerUsername) {
   }
 
   pc.oniceconnectionstatechange = () => {
+    if (pc.iceConnectionState === "failed" && !peer.polite) {
+      pc.restartIce?.();
+    }
     renderVoiceStage();
   };
 
@@ -1120,6 +1149,10 @@ async function handleRtcSignal(msg) {
       if (peer.ignoreOffer) return;
 
       await pc.setRemoteDescription(description);
+      while (peer.pendingCandidates.length > 0) {
+        const cand = peer.pendingCandidates.shift();
+        await pc.addIceCandidate(cand).catch(() => {});
+      }
       if (description.type === "offer") {
         await pc.setLocalDescription();
         sendWs({
@@ -1130,6 +1163,10 @@ async function handleRtcSignal(msg) {
         });
       }
     } else if (candidate) {
+      if (!pc.remoteDescription) {
+        peer.pendingCandidates.push(candidate);
+        return;
+      }
       try {
         await pc.addIceCandidate(candidate);
       } catch (err) {
