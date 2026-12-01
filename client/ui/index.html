@@ -251,6 +251,28 @@
             <div id="mic-meter-threshold" class="mic-meter-threshold"></div>
           </div>
         </div>
+
+        <div id="desktop-settings-section" class="hidden">
+          <div class="setting-divider"></div>
+
+          <div class="setting-row">
+            <label class="checkbox-label">
+              <input id="chk-native-capture" type="checkbox" />
+              <span>Quay màn hình Native (ẩn thanh thông báo WebView2)</span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label-row">
+              <span>Phiên bản: <strong id="app-version-label">-</strong></span>
+              <div class="update-actions">
+                <button id="btn-check-update" class="btn-icon accent-soft" type="button">Kiểm tra cập nhật</button>
+                <button id="btn-install-update" class="btn-icon active hidden" type="button">Cập nhật ngay</button>
+              </div>
+            </div>
+            <div id="update-status-text" class="update-status-text"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

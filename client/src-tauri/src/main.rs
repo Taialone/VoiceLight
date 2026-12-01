@@ -158,6 +158,31 @@ fn stop_native_capture(state: State<CaptureState>) {
     }
 }
 
+#[tauri::command]
+fn get_app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let update = updater.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| u.version))
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| e.to_string())?;
+        app.restart();
+    }
+    Ok(())
+}
+
 fn main() {
     let capture_state = CaptureState {
         running: Arc::new(AtomicBool::new(false)),
@@ -171,7 +196,10 @@ fn main() {
             list_capture_sources,
             start_native_capture,
             get_native_frame,
-            stop_native_capture
+            stop_native_capture,
+            get_app_version,
+            check_update,
+            install_update
         ])
         .setup(|app| {
             let handle = app.handle().clone();

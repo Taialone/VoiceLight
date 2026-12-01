@@ -57,13 +57,17 @@ const state = {
   outputVolume: parseFloat(localStorage.getItem("vl_output_vol") || "1.0"),
   noiseGateEnabled: localStorage.getItem("vl_noise_gate") === "true",
   gateThreshold: parseFloat(localStorage.getItem("vl_gate_threshold") || "0.006"),
+  nativeCaptureEnabled: localStorage.getItem("vl_native_capture") === "true",
+  peerVolumes: JSON.parse(localStorage.getItem("vl_peer_vols") || "{}"),
   // Voice & WebRTC
   activeVoiceChannelId: null,
   muted: false,
+  mutedBeforeDeafen: false,
   deafened: false,
   localAudioStream: null,
   rawMicStream: null,
   audioCtx: null,
+  remoteAudioCtx: null,
   inputGainNode: null,
   noiseGateTimer: null,
   localScreenStream: null,
@@ -102,6 +106,9 @@ updateVoiceButtonsUI();
 function unlockAudioPlayback() {
   if (state.audioCtx && state.audioCtx.state === "suspended") {
     state.audioCtx.resume().catch(() => {});
+  }
+  if (state.remoteAudioCtx && state.remoteAudioCtx.state === "suspended") {
+    state.remoteAudioCtx.resume().catch(() => {});
   }
   for (const peer of state.peers.values()) {
     if (peer.audioEl && peer.audioEl.paused && peer.audioEl.srcObject) {
@@ -540,6 +547,16 @@ function syncSettingsUI() {
   $("slider-gate-threshold").value = threshPct;
   $("val-gate-threshold").textContent = `${(threshPct / 10).toFixed(1)}%`;
   $("mic-meter-threshold").style.left = `${Math.min(100, threshPct * 2)}%`;
+
+  const isDesktop = Boolean(window.__TAURI__?.core?.invoke);
+  $("desktop-settings-section").classList.toggle("hidden", !isDesktop);
+  if (isDesktop) {
+    $("chk-native-capture").checked = state.nativeCaptureEnabled;
+    window.__TAURI__.core
+      .invoke("get_app_version")
+      .then((v) => ($("app-version-label").textContent = `v${v}`))
+      .catch(() => {});
+  }
 }
 
 $("btn-settings").onclick = async () => {
@@ -597,6 +614,44 @@ $("slider-output-vol").oninput = async (e) => {
 $("chk-noise-gate").onchange = (e) => {
   state.noiseGateEnabled = e.target.checked;
   localStorage.setItem("vl_noise_gate", String(state.noiseGateEnabled));
+};
+
+$("chk-native-capture").onchange = (e) => {
+  state.nativeCaptureEnabled = e.target.checked;
+  localStorage.setItem("vl_native_capture", String(state.nativeCaptureEnabled));
+};
+
+$("btn-check-update").onclick = async () => {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return;
+  const statusEl = $("update-status-text");
+  const installBtn = $("btn-install-update");
+  statusEl.textContent = "Đang kiểm tra bản cập nhật...";
+  installBtn.classList.add("hidden");
+  try {
+    const newVer = await invoke("check_update");
+    if (newVer) {
+      statusEl.textContent = `Đã có bản mới v${newVer}!`;
+      installBtn.classList.remove("hidden");
+    } else {
+      statusEl.textContent = "Bạn đang dùng phiên bản mới nhất.";
+    }
+  } catch (err) {
+    statusEl.textContent = `Không kiểm tra được: ${err}`;
+  }
+};
+
+$("btn-install-update").onclick = async () => {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return;
+  $("update-status-text").textContent = "Đang tải và cài đặt bản cập nhật...";
+  $("btn-install-update").disabled = true;
+  try {
+    await invoke("install_update");
+  } catch (err) {
+    $("update-status-text").textContent = `Lỗi cập nhật: ${err}`;
+    $("btn-install-update").disabled = false;
+  }
 };
 
 $("slider-gate-threshold").oninput = (e) => {
@@ -845,21 +900,40 @@ function leaveVoice() {
 
 $("btn-leave-voice").onclick = leaveVoice;
 
-$("btn-mute").onclick = () => {
-  state.muted = !state.muted;
+function applyMicEnabledState() {
   if (state.localAudioStream) {
     state.localAudioStream.getAudioTracks().forEach((t) => (t.enabled = !state.muted));
   }
   updateVoiceButtonsUI();
   sendWs({ type: "voice_update", muted: state.muted });
+}
+
+$("btn-mute").onclick = () => {
+  if (state.deafened && state.muted) {
+    // Unmuting while deafened also turns deafen off (like Discord)
+    state.deafened = false;
+    state.muted = false;
+    for (const peer of state.peers.values()) {
+      if (peer.audioEl) peer.audioEl.muted = false;
+    }
+  } else {
+    state.muted = !state.muted;
+  }
+  applyMicEnabledState();
 };
 
 $("btn-deafen").onclick = () => {
   state.deafened = !state.deafened;
-  updateVoiceButtonsUI();
+  if (state.deafened) {
+    state.mutedBeforeDeafen = state.muted;
+    state.muted = true;
+  } else {
+    state.muted = state.mutedBeforeDeafen;
+  }
   for (const peer of state.peers.values()) {
     if (peer.audioEl) peer.audioEl.muted = state.deafened;
   }
+  applyMicEnabledState();
 };
 
 async function toggleScreenShare() {
@@ -960,7 +1034,7 @@ async function startNativeScreenStream() {
 async function startScreenShare() {
   try {
     let stream = null;
-    if (window.__TAURI__?.core?.invoke) {
+    if (state.nativeCaptureEnabled && window.__TAURI__?.core?.invoke) {
       stream = await startNativeScreenStream();
     } else {
       stream = await navigator.mediaDevices.getDisplayMedia({
@@ -1038,6 +1112,73 @@ async function syncVoicePeers(participants) {
   }
 }
 
+function getPeerVolume(userId) {
+  const v = state.peerVolumes[String(userId)];
+  return typeof v === "number" && !Number.isNaN(v) ? Math.max(0, Math.min(2, v)) : 1.0;
+}
+
+function setPeerVolume(userId, vol) {
+  const clamped = Math.max(0, Math.min(2, vol));
+  state.peerVolumes[String(userId)] = clamped;
+  localStorage.setItem("vl_peer_vols", JSON.stringify(state.peerVolumes));
+  const peer = state.peers.get(userId);
+  if (peer?.gainNode && state.remoteAudioCtx) {
+    peer.gainNode.gain.setTargetAtTime(clamped, state.remoteAudioCtx.currentTime, 0.015);
+  }
+}
+
+async function setupPeerAudio(peerId, peer, stream) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  let outStream = stream;
+
+  if (AudioCtx) {
+    if (!state.remoteAudioCtx) {
+      state.remoteAudioCtx = new AudioCtx({ latencyHint: "interactive" });
+    }
+    if (state.remoteAudioCtx.state === "suspended") {
+      await state.remoteAudioCtx.resume().catch(() => {});
+    }
+    // Keep muted dummy audio attached to raw WebRTC stream so Chromium/WebView2 pumps audio frames
+    if (!peer.rawAudioEl) {
+      const dummy = document.createElement("audio");
+      dummy.muted = true;
+      dummy.autoplay = true;
+      dummy.playsInline = true;
+      $("remote-audio-bin").appendChild(dummy);
+      peer.rawAudioEl = dummy;
+    }
+    peer.rawAudioEl.srcObject = stream;
+    peer.rawAudioEl.play().catch(() => {});
+
+    if (peer.sourceNode) {
+      try { peer.sourceNode.disconnect(); } catch {}
+    }
+    const src = state.remoteAudioCtx.createMediaStreamSource(stream);
+    const gain = state.remoteAudioCtx.createGain();
+    gain.gain.value = getPeerVolume(peerId);
+    const dest = state.remoteAudioCtx.createMediaStreamDestination();
+    src.connect(gain);
+    gain.connect(dest);
+    peer.sourceNode = src;
+    peer.gainNode = gain;
+    outStream = dest.stream;
+  }
+
+  if (!peer.audioEl) {
+    const audio = document.createElement("audio");
+    audio.autoplay = true;
+    audio.playsInline = true;
+    $("remote-audio-bin").appendChild(audio);
+    peer.audioEl = audio;
+  }
+  peer.audioEl.srcObject = outStream;
+  await applyOutputSettingsToAudio(peer.audioEl);
+  peer.audioEl.play().catch((err) => {
+    console.warn("Audio autoplay blocked:", err);
+    showToast("Trình duyệt chặn tự phát âm thanh — bấm vào màn hình để nghe", true);
+  });
+}
+
 function createPeerConnection(peerId, peerUsername) {
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   const peer = {
@@ -1049,6 +1190,9 @@ function createPeerConnection(peerId, peerUsername) {
     pendingCandidates: [],
     screenSenders: [],
     audioEl: null,
+    rawAudioEl: null,
+    sourceNode: null,
+    gainNode: null,
   };
   state.peers.set(peerId, peer);
 
@@ -1112,19 +1256,7 @@ function createPeerConnection(peerId, peerUsername) {
       track.onended = () => removeVideoTile(`peer-${peerId}`);
     } else if (track.kind === "audio") {
       const stream = streams[0] || new MediaStream([track]);
-      if (!peer.audioEl) {
-        const audio = document.createElement("audio");
-        audio.autoplay = true;
-        audio.playsInline = true;
-        $("remote-audio-bin").appendChild(audio);
-        peer.audioEl = audio;
-      }
-      peer.audioEl.srcObject = stream;
-      await applyOutputSettingsToAudio(peer.audioEl);
-      peer.audioEl.play().catch((err) => {
-        console.warn("Audio autoplay blocked:", err);
-        showToast("Trình duyệt chặn tự phát âm thanh — bấm vào màn hình để nghe", true);
-      });
+      await setupPeerAudio(peerId, peer, stream);
     }
   };
 
@@ -1182,6 +1314,10 @@ function closePeer(peerId) {
   const peer = state.peers.get(peerId);
   if (!peer) return;
   peer.pc.close();
+  if (peer.sourceNode) {
+    try { peer.sourceNode.disconnect(); } catch {}
+  }
+  if (peer.rawAudioEl) peer.rawAudioEl.remove();
   if (peer.audioEl) peer.audioEl.remove();
   removeVideoTile(`peer-${peerId}`);
   state.peers.delete(peerId);
@@ -1273,7 +1409,35 @@ function renderVoiceStage() {
     const status = [p.muted ? "Tắt mic" : "Đang bật mic", p.screen_sharing ? "LIVE" : ""]
       .filter(Boolean)
       .join(" • ");
-    chip.textContent = `${p.username} (${status}${iceState})`;
+
+    const label = document.createElement("span");
+    label.textContent = `${p.username} (${status}${iceState})`;
+    chip.appendChild(label);
+
+    if (p.user_id !== state.user.id) {
+      const wrap = document.createElement("span");
+      wrap.className = "peer-vol-wrap";
+      const volPct = Math.round(getPeerVolume(p.user_id) * 100);
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "200";
+      slider.value = String(volPct);
+      slider.className = "peer-vol-slider";
+      slider.title = `Âm lượng của ${p.username}`;
+      const valSpan = document.createElement("span");
+      valSpan.className = "peer-vol-val";
+      valSpan.textContent = `${volPct}%`;
+      slider.oninput = (e) => {
+        const pct = parseInt(e.target.value, 10);
+        valSpan.textContent = `${pct}%`;
+        setPeerVolume(p.user_id, pct / 100);
+      };
+      wrap.appendChild(slider);
+      wrap.appendChild(valSpan);
+      chip.appendChild(wrap);
+    }
+
     strip.appendChild(chip);
   }
 }

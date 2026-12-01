@@ -818,3 +818,28 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   background: #fff;
   opacity: 0.75;
 }
+
+.peer-vol-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid #404249;
+}
+
+.peer-vol-slider {
+  width: 68px !important;
+  height: 4px;
+}
+
+.peer-vol-val {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-actions { display: flex; align-items: center; gap: 6px; }
+.update-status-text { font-size: 11px; color: var(--text-muted); min-height: 14px; }
